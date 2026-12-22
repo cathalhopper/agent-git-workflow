@@ -10,6 +10,8 @@ Several people work out of this repo at once, most of them driving a coding agen
 
 It is a short procedure: check whether the work is already claimed on another branch, and either stop and route the user to that person, or claim the work yourself with a named branch and a claim commit.
 
+**Run it with `scripts/claim.ps1` / `scripts/claim.sh`.** A bare run reports every claim and changes nothing; `-Claim` / `--claim` claims the work and stops if another claim overlaps it, including one made at the same moment. If it prints `Stop:`, report it to the user and wait, and never run the same operation by hand. The document's manual commands are only for a script that cannot run at all.
+
 The rules that matter most:
 
 - Run the overlap check in section 2 before writing code
@@ -17,6 +19,7 @@ The rules that matter most:
 - Never commit directly to `main`
 - Work destined for an alternate base branch, listed in `ALT_BASES` in `scripts/workflow.conf`, branches from that base and never reaches `main`
 - Never modify a branch you did not create — no commits, rebases, amends, force-pushes, renames or deletions
+- Never `--acknowledge` an overlap the user has not seen and decided on
 - Never force-push anything
 - Never stash, reset or discard a user's uncommitted work to make a checkout possible — ask them
 - If `git fetch` fails, say so. Never report "no overlap found" from a stale remote

@@ -11,12 +11,12 @@
 | You are | Read | Afterwards you can |
 |---|---|---|
 | On a machine with nothing installed | [`setting-up.md`](setting-up.md) | Claim, build and land work from that machine. `scripts/setup.*` is the mechanised form |
-| About to build something, before any code | [`starting-new-work.md`](starting-new-work.md) | Say whether the work is already claimed, and claim it so the next person can see you |
+| About to build something, before any code | [`starting-new-work.md`](starting-new-work.md) | Say whether the work is already claimed, and claim it so the next person can see you. `scripts/claim.*` is the mechanised form |
 | About to change code | The code-conventions document your project writes to §3. None ships with this set | Read only what pays, and get right the conventions no check enforces |
 | About to change documents | The documentation-conventions document your project writes to §3. None ships with this set | Amend a document without silently mutating it |
 | Finished, with a branch to land | [`finishing-work.md`](finishing-work.md) | Get the work onto the base branch without destroying it on the way. `scripts/finish.*` is the mechanised form |
 
-The two scripts are the sanctioned path for their documents.
+The scripts are the sanctioned path for their documents.
 
 ---
 

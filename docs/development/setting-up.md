@@ -60,7 +60,7 @@ Restart your shell after every install in this document, so the new `PATH` is pi
 git --version
 ```
 
-**It must report 2.38 or newer.** `scripts/finish.*` stops on anything older. To upgrade:
+**It must report 2.38 or newer.** `scripts/claim.*` and `scripts/finish.*` stop on anything older. To upgrade:
 
 ```powershell
 winget upgrade --id Git.Git
@@ -158,7 +158,7 @@ Nothing in tier 2 is required to claim or land work.
 | "not recognised" / "command not found", right after installing | Your shell captured `PATH` before the install | Close the terminal and open a new one. Try this before anything else |
 | `setup.ps1 cannot be loaded because running scripts is disabled` | PowerShell's execution policy | `powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1` — this affects that one run only |
 | `permission denied: ./scripts/setup.sh` | The executable bit did not survive | `bash scripts/setup.sh` works regardless |
-| `git <version> is too old: this script needs 2.38 or newer` | `scripts/finish.*` found an older git first on `PATH` | Upgrade it per §3.1. Where a newer one is installed, put it first on `PATH` |
+| `git <version> is too old: this script needs 2.38 or newer` | `scripts/claim.*` or `scripts/finish.*` found an older git first on `PATH` | Upgrade it per §3.1. Where a newer one is installed, put it first on `PATH` |
 | `winget` itself is not recognised | Older Windows build, or App Installer is missing | Install "App Installer" from the Microsoft Store |
 | `gh auth status` says you are not logged in | `gh` installed, never authenticated | §3.3. Installing and authenticating are two steps |
 | `git push` asks for a password every time | The credential helper is not configured | Re-run `gh auth login` and answer **Yes** to "Authenticate Git with your GitHub credentials?" |

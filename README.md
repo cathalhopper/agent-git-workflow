@@ -12,6 +12,7 @@ It is two procedures, written so a person or an agent can follow them exactly, a
 | `docs/development/finishing-work.md` | **Landing work.** Review the branch against its claim, merge the base in, open a pull request, squash-merge, and clean up |
 | `docs/development/setting-up.md` | The tools both procedures need, with a slot for your project's own toolchain |
 | `docs/development/README.md` | Which document for which moment, and the standard every document in the folder is written to |
+| `scripts/claim.sh`, `scripts/claim.ps1` | `starting-new-work.md` mechanised. Two overlapping claims made at the same moment are caught just after the push, not prevented |
 | `scripts/finish.sh`, `scripts/finish.ps1` | `finishing-work.md` mechanised, for bash and PowerShell |
 | `scripts/workflow.conf` | The one file you edit: your base branches, branch prefixes, check command and flagged file classes |
 | `scripts/finish-project.*.example` | The contract for adding your own stops |

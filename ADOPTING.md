@@ -62,8 +62,8 @@ The paths are fixed. The scripts cite `docs/development/finishing-work.md` by pa
 On Windows, git records new files as `100644` and a Linux CI runner then refuses to execute them. Set the bit explicitly, whatever platform you are on, naming the files so the command works from either shell:
 
 ```bash
-git add scripts/finish.sh scripts/setup.sh scripts/env-capabilities.sh
-git update-index --chmod=+x scripts/finish.sh scripts/setup.sh scripts/env-capabilities.sh
+git add scripts/claim.sh scripts/finish.sh scripts/setup.sh scripts/env-capabilities.sh
+git update-index --chmod=+x scripts/claim.sh scripts/finish.sh scripts/setup.sh scripts/env-capabilities.sh
 ```
 
 Do the same for `scripts/check.sh` when §3 writes it: CI runs it.
@@ -87,7 +87,7 @@ Every key has a default, so start with the ones that are wrong for you.
 
 With `DEFAULT_BASE=develop`, the adoption lands on `develop`, and `scripts/finish.*` reaches `main` only with the next release. A `hotfix/` branch cut from `main` before that has no scripts: release first.
 
-`starting-new-work.md` quotes 14 days as the dormant-branch threshold, under "Dormant branches" and in §3. Change both if yours differs.
+`starting-new-work.md` quotes 14 days as the dormant-branch threshold, under "Dormant branches" and in §3, and `scripts/claim.*` holds it as `DORMANT_DAYS` and `DormantDays`. Change them all if yours differs.
 
 ## 4. Fill in the two slots in `setting-up.md`
 
@@ -152,13 +152,13 @@ On a throwaway branch cut from a base that carries the scripts, from the primary
 ```bash
 ./scripts/setup.sh                 # .\scripts\setup.ps1 on Windows
 ./scripts/env-capabilities.sh      # what this session can do: gh, and whether origin is on GitHub
-git switch -c chore/rehearse-finish origin/main
-git commit --allow-empty -m "claim: rehearse the finish script" -m "Scope: Rehearsal only." -m "Touches: nothing" -m "Split: No"
+./scripts/claim.sh                 # every claim on origin
+./scripts/claim.sh --claim chore/rehearse-finish --scope "Rehearsal only." --touches nothing --split no
 ./scripts/finish.sh
 ./scripts/finish.sh --pr --dry-run --testing "rehearsal"
 ```
 
-Repeat from a git worktree, which is the only way to exercise the worktree removal path. Delete the branch afterwards.
+Repeat from a git worktree, under another branch name, which is the only way to exercise the worktree removal path. Delete each branch afterwards, here and on `origin`: the claim pushed it.
 
 If you wrote a project scan, make a change it should stop on, and confirm the bare run stops and `--declare` clears it.
 
