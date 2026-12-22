@@ -198,6 +198,25 @@ Notes:    Bucket size left as a named constant - tuning is a follow-up, not this
 
 **Draft PRs.** Use `--draft` for work you want visible but not landable. A draft tells the next person's [`starting-new-work.md`](starting-new-work.md) §2 check 4 that the work exists *and* that it is not finished. A `--pr` run without `--draft` marks your own draft ready with `gh pr ready`, after it pushes and refreshes the body. `scripts/claim.* --draft-pr` opens such a draft with the claim.
 
+### Wait for checks and review
+
+Between `--pr` and `--merge` the pull request is with its checks and its reviewers.
+
+1. **Read the state.**
+
+   ```bash
+   gh pr checks
+   gh pr view --json reviewDecision,mergeStateStatus
+   ```
+
+2. **Where a review is required, ask for it and wait.** `REVIEW_REQUIRED` means nobody has approved the pull request, and `CHANGES_REQUESTED` that a reviewer wants something different.
+3. **Make the changes a reviewer asks for on the branch**, commit them, and run `--pr` again. It pushes them and refreshes the body. Then ask the reviewer to look again: a push can dismiss an approval.
+4. **Go to §5 once the checks pass and the review it needs is in.**
+
+GitHub decides whether a review is required, from the branch protection or ruleset on the base. Where it blocks the merge, `--merge` stops and names the missing review. Where it does not, `--merge` goes ahead without one, and does not read a `CHANGES_REQUESTED`: the user decides whether to wait.
+
+Never approve a pull request to get your own work past this step, and never merge with `gh pr merge --admin`.
+
 ---
 
 ## 5. Merge it
@@ -219,6 +238,7 @@ Set the squash commit message deliberately: title `<type>: <outcome>` matching t
 |---|---|
 | GitHub reports the PR has conflicts | Back to §3. **Do not** resolve conflicts in the GitHub web editor |
 | A check is failing | Fix it on the branch and push. Never merge red |
+| A required review is missing, or a reviewer asked for changes | Back to §4 *Wait for checks and review* |
 | The PR is not yours | **Stop.** Never merge or close a PR you did not open |
 | It is urgent and pushing straight to `main` would be faster | **Stop.** There is no situation in this document where that is the answer |
 
@@ -358,6 +378,9 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 | `opened the pull request but could not read it back` | `gh pr create` succeeded, as `Already done in this run` lists, and the `gh pr view` after it failed or answered nothing | Do not open another. Read the pull request once `gh` answers, then continue from §5 |
 | `there is no pull request for this branch` | `--merge` ran before `--pr` opened one | Run `--pr` first |
 | `gh could not read the pull request for this branch` | `gh` failed for a reason it names, such as `origin` not being a GitHub host | Act on what gh said. Where no GitHub route exists, land the branch through the remote's own review and run `--cleanup` |
+| `pull request #<n> is waiting for an approving review` | GitHub reports the merge as `BLOCKED` and the review decision as `REVIEW_REQUIRED` | Tell the user who needs to review it, and wait. Re-run `--merge` once it is approved |
+| `a reviewer asked for changes on pull request #<n>` | GitHub reports the merge as `BLOCKED` and the review decision as `CHANGES_REQUESTED` | Read the review, make the changes on the branch, run `--pr`, and ask the reviewer to look again |
+| `GitHub reports the merge state as BLOCKED`, or `as DIRTY` | A rule on the base is not satisfied, and it is not a missing review: a required check that has not passed, an unresolved conversation. `DIRTY` is a conflict | Read the pull request page, which names the rule. Where a required check is running, wait for it and re-run. Otherwise report it and wait |
 | `the title of pull request #<n> cannot be used as the squash subject` | The title on GitHub is empty or holds a double quote, which PowerShell 5.1 cannot pass to `gh` intact | Change the title with `gh pr edit <n> --title "<type>: <outcome>"`, then re-run `--merge` |
 | `gh could not read your GitHub login` | `gh api user` returns no login: a token without the `read:user` scope, a lapsed SSO authorisation, or an error from GitHub. The author check compares that login against the pull request's author, and the script never guesses it | Act on what gh said, then `gh auth status`. Authenticate again where that is the cause: [`setting-up.md`](setting-up.md) §3.3 |
 | `this stage needs a route to GitHub, and there is none` | No usable `gh`: `origin` is not on a GitHub host `gh` is logged in to, or this is a cloud session without one | Follow the route the stop prints |
@@ -400,7 +423,7 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 - [ ] Show the user any conflict resolution before committing it
 - [ ] Never `git branch -D` until `git log` has confirmed the work is on `main`
 - [ ] Never stash, reset or discard uncommitted work to make an operation possible — ask
-- [ ] Never merge with checks failing
+- [ ] Never merge with checks failing, or past a review GitHub requires
 - [ ] Never `--declare` a change you did not intend, and never `--acknowledge` a path or a line you did not look at
 - [ ] If `git fetch` or a `gh` command fails, say so. Never report success from a failed or stale command
 - [ ] Always give the user the PR URL and the §7 report block

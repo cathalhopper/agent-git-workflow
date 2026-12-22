@@ -91,7 +91,7 @@ print_jq() {
 }
 
 # Only the fields --json named reach --jq, and an unknown one is refused, as gh does.
-FIELDS='["number","state","url","title","body","isDraft","author","baseRefName","headRefName","headRefOid","mergeable","mergeStateStatus","mergeCommit","statusCheckRollup"]'
+FIELDS='["number","state","url","title","body","isDraft","author","baseRefName","headRefName","headRefOid","mergeable","mergeStateStatus","reviewDecision","mergeCommit","statusCheckRollup"]'
 select_fields() {
   local unknown
   [ -n "$JSON" ] || die "fake gh: '$CMD' is only implemented with --json" 64
@@ -166,7 +166,7 @@ case "$CMD" in
       | .prs += [{number: $n, state: "OPEN", url: "https://github.com/acme/widget/pull/\($n)",
           title: $t, body: $body, isDraft: $draft, author: {login: .login},
           baseRefName: $b, headRefName: $h, headRefOid: $oid, mergeCommit: null,
-          mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", statusCheckRollup: []} + .defaults]'
+          mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", statusCheckRollup: []} + .defaults]'
     jqx -r '.prs[-1].url' "$STATE"
     ;;
 

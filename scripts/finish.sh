@@ -279,6 +279,7 @@ load_config() {
       BRANCH_TYPES)          [ -n "$value" ] && BRANCH_TYPES="$value" ;;
       CHECK_COMMAND)         [ -n "$value" ] && CHECK_COMMAND="$value" ;;
       CHECK_COMMAND_WINDOWS) : ;;   # read by the PowerShell twin
+      WORKFLOW_VERSION)      : ;;   # for whoever upgrades the scripts
       LOCKFILES)             LOCKFILES="$value" ;;
       GOVERNING_PATHS)       GOVERNING_PATHS="$value" ;;
       SCAFFOLDING_PATTERN)   SCAFFOLDING_PATTERN="$value" ;;
@@ -2010,12 +2011,14 @@ merge_pull_request() {
   section 'Merging'
 
   # One call, one line back, tab separated. gh embeds its own jq, so nothing extra needs
-  # to be installed and no JSON is parsed by hand here.
+  # to be installed and no JSON is parsed by hand here. read folds an empty field into the
+  # next one, so a pull request nobody has to review reads as NONE.
   local json
   json=$(gh pr view "$BRANCH" \
-    --json number,state,isDraft,author,baseRefName,headRefOid,mergeable,mergeStateStatus,url,title \
+    --json number,state,isDraft,author,baseRefName,headRefOid,mergeable,mergeStateStatus,reviewDecision,url,title \
     --jq '[.number, .state, (.isDraft|tostring), .author.login, .baseRefName, .headRefOid,
-           .mergeable, .mergeStateStatus, .url, .title] | @tsv' 2>"$ERR_FILE" || true)
+           .mergeable, .mergeStateStatus, (.reviewDecision | if . == null or . == "" then "NONE" else . end),
+           .url, .title] | @tsv' 2>"$ERR_FILE" || true)
   if [ -z "$json" ]; then
     local gh_said
     gh_said=$(gh_error)
@@ -2027,8 +2030,8 @@ merge_pull_request() {
       'open one first:  ./scripts/finish.sh --pr --testing "..."'
   fi
 
-  local state isdraft author baseref headoid mergeable mergestate
-  IFS=$'\t' read -r PR_NUMBER state isdraft author baseref headoid mergeable mergestate PR_URL PR_TITLE <<EOF
+  local state isdraft author baseref headoid mergeable mergestate review
+  IFS=$'\t' read -r PR_NUMBER state isdraft author baseref headoid mergeable mergestate review PR_URL PR_TITLE <<EOF
 $json
 EOF
 
@@ -2063,17 +2066,30 @@ EOF
     'bring the branch up to date first:  ./scripts/finish.sh --pr --testing "..."' \
     'do not resolve conflicts in the GitHub web editor'
 
-  case "$mergestate" in
-    BEHIND)
+  case "$mergestate/$review" in
+    BEHIND/*)
       retry_later \
         "pull request #$PR_NUMBER is behind $BASE" \
         'bring it up to date and push, then re-run:' \
         '  ./scripts/finish.sh --pr --testing "..."' ;;
-    BLOCKED|DIRTY)
+    BLOCKED/REVIEW_REQUIRED)
+      stop \
+        "pull request #$PR_NUMBER is waiting for an approving review" \
+        "$PR_URL" \
+        'GitHub blocks the merge until a reviewer approves it. Ask for the review and wait,' \
+        'then re-run --merge' ;;
+    BLOCKED/CHANGES_REQUESTED)
+      stop \
+        "a reviewer asked for changes on pull request #$PR_NUMBER" \
+        "$PR_URL" \
+        'GitHub blocks the merge until they approve it. Make the changes on the branch, push' \
+        'them with --pr, and ask the reviewer to look again' ;;
+    BLOCKED/*|DIRTY/*)
       stop \
         "GitHub reports the merge state as $mergestate" \
         "$PR_URL" \
-        'something on the pull request is not satisfied. Look at it before merging' ;;
+        'something on the pull request is not satisfied, such as a required check that has not' \
+        'passed. Look at it before merging' ;;
   esac
 
   # The title is GitHub's to hold and anyone's to edit, so it is checked here as --title is

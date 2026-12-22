@@ -310,7 +310,25 @@ else
   record OK 'no override flag' 'no claim or finish script accepts one'
 fi
 
-# ------------------------------------------------------------------ 8. lint
+# ------------------------------------------------------------------ 8. one version
+
+step 'workflow version'
+# An adopter upgrades by comparing their WORKFLOW_VERSION with a tag, so it has to name the
+# version CHANGELOG.md describes, in the settings that ship and in the example alike.
+newest=$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' CHANGELOG.md | sed -n 1p || true)
+wrong=''
+for f in scripts/workflow.conf examples/*/workflow.conf; do
+  has=$(sed -n 's/^WORKFLOW_VERSION=//p' "$f")
+  [ -n "$has" ] && [ "$has" = "$newest" ] || wrong="${wrong}${wrong:+, }$f has '${has}'"
+done
+if [ -n "$wrong" ]; then
+  detail "CHANGELOG.md's newest version is '$newest'; $wrong"
+  record FAIL 'workflow version' 'WORKFLOW_VERSION and CHANGELOG.md disagree'
+else
+  record OK 'workflow version' "$newest everywhere"
+fi
+
+# ------------------------------------------------------------------ 9. lint
 
 step 'shellcheck'
 shell_files() {

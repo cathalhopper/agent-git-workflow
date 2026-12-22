@@ -175,6 +175,12 @@ setup_pr_draft()       { pr_set '.isDraft = true'; }
 setup_pr_theirs()      { pr_set '.author.login = "bob"'; }
 setup_pr_wrong_base()  { pr_set '.baseRefName = "release"'; }
 setup_pr_blocked()     { pr_set '.mergeStateStatus = "BLOCKED"'; }
+# A ruleset wants an approval: nobody has reviewed, a reviewer asked for changes, or one
+# approved and something else is outstanding.
+setup_pr_review_required()   { pr_set '.mergeStateStatus = "BLOCKED" | .reviewDecision = "REVIEW_REQUIRED"'; }
+setup_pr_changes_requested() { pr_set '.mergeStateStatus = "BLOCKED" | .reviewDecision = "CHANGES_REQUESTED"'; }
+setup_pr_approved_blocked()  { pr_set '.mergeStateStatus = "BLOCKED" | .reviewDecision = "APPROVED"'; }
+setup_pr_approved()    { pr_set '.reviewDecision = "APPROVED"'; }
 setup_pr_behind()      { pr_set '.mergeStateStatus = "BEHIND"'; }
 setup_pr_conflicting() { pr_set '.mergeable = "CONFLICTING"'; }
 setup_pr_quoted_title() { pr_set '.title = "feat: a \"token\" bucket"'; }

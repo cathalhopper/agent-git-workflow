@@ -881,6 +881,7 @@ function Import-WorkflowConfig {
             'BASE_BY_PREFIX'        { $script:BaseByPrefix = $value }
             'BRANCH_TYPES'          { if ($value) { $script:BranchTypes = $value } }
             'CHECK_COMMAND'         { }   # read by the bash twin
+            'WORKFLOW_VERSION'      { }   # for whoever upgrades the scripts
             'CHECK_COMMAND_WINDOWS' { if ($value) { $script:CheckCommand = $value } }
             'LOCKFILES'             { $script:Lockfiles = $value }
             'GOVERNING_PATHS'       { $script:GoverningPaths = $value }
@@ -2033,8 +2034,8 @@ function Merge-PullRequest {
 
     # One call, one line back, tab separated. gh embeds its own jq, so nothing extra
     # needs to be installed and no JSON is parsed by hand here.
-    $jq = '[.number, .state, (.isDraft|tostring), .author.login, .baseRefName, .headRefOid, .mergeable, .mergeStateStatus, .url, .title] | @tsv'
-    $out = @(Invoke-Quiet { gh pr view $script:BranchName --json number,state,isDraft,author,baseRefName,headRefOid,mergeable,mergeStateStatus,url,title --jq $jq 2>&1 })
+    $jq = '[.number, .state, (.isDraft|tostring), .author.login, .baseRefName, .headRefOid, .mergeable, .mergeStateStatus, .reviewDecision, .url, .title] | @tsv'
+    $out = @(Invoke-Quiet { gh pr view $script:BranchName --json number,state,isDraft,author,baseRefName,headRefOid,mergeable,mergeStateStatus,reviewDecision,url,title --jq $jq 2>&1 })
     $rc = $LASTEXITCODE
     $line = Get-GhOutput $out | Select-Object -First 1
     if ($rc -ne 0 -or -not $line) {
@@ -2055,8 +2056,9 @@ function Merge-PullRequest {
     $headOid         = $f[5]
     $mergeable       = $f[6]
     $mergeState      = $f[7]
-    $script:PrUrl    = $f[8]
-    $script:PrTitle  = if ($f.Count -gt 9) { $f[9] } else { '' }
+    $review          = $f[8]
+    $script:PrUrl    = $f[9]
+    $script:PrTitle  = if ($f.Count -gt 10) { $f[10] } else { '' }
 
     if ($state -ne 'OPEN') {
         Stop-Now "pull request #$($script:PrNumber) is $state, not OPEN" @($script:PrUrl)
@@ -2099,10 +2101,23 @@ function Merge-PullRequest {
             'bring it up to date and push, then re-run:',
             '  .\scripts\finish.ps1 -Pr -Testing "..."')
     }
+    if ($mergeState -eq 'BLOCKED' -and $review -eq 'REVIEW_REQUIRED') {
+        Stop-Now "pull request #$($script:PrNumber) is waiting for an approving review" @(
+            $script:PrUrl,
+            'GitHub blocks the merge until a reviewer approves it. Ask for the review and wait,',
+            'then re-run -Merge')
+    }
+    if ($mergeState -eq 'BLOCKED' -and $review -eq 'CHANGES_REQUESTED') {
+        Stop-Now "a reviewer asked for changes on pull request #$($script:PrNumber)" @(
+            $script:PrUrl,
+            'GitHub blocks the merge until they approve it. Make the changes on the branch, push',
+            'them with -Pr, and ask the reviewer to look again')
+    }
     if ($mergeState -in @('BLOCKED', 'DIRTY')) {
         Stop-Now "GitHub reports the merge state as $mergeState" @(
             $script:PrUrl,
-            'something on the pull request is not satisfied. Look at it before merging')
+            'something on the pull request is not satisfied, such as a required check that has not',
+            'passed. Look at it before merging')
     }
 
     # The title is GitHub's to hold and anyone's to edit, so it is checked here as -Title is

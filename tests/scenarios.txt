@@ -80,6 +80,10 @@ merge-wrong-base          | live | claimed pr pr-wrong-base     | --merge | 1 | 
 merge-quoted-title        | live | claimed pr pr-quoted-title   | --merge | 1 | same | the title of pull request #1 cannot be used as the squash subject | |
 merge-conflicting         | live | claimed pr pr-conflicting    | --merge | 1 | same | GitHub reports pull request #1 has conflicts | |
 merge-blocked             | live | claimed pr pr-blocked        | --merge | 1 | same | GitHub reports the merge state as BLOCKED | |
+merge-review-required     | live | claimed pr pr-review-required | --merge | 1 | same | pull request #1 is waiting for an approving review | https://github.com/acme/widget/pull/1 |
+merge-changes-requested   | live | claimed pr pr-changes-requested | --merge | 1 | same | a reviewer asked for changes on pull request #1 | https://github.com/acme/widget/pull/1 |
+merge-approved-blocked    | live | claimed pr pr-approved-blocked | --merge | 1 | same | GitHub reports the merge state as BLOCKED | a required check that has not |
+merge-approved            | live | claimed pr pr-approved       | --merge | 0 | moved | | squash subject  feat: rate limiting on the public API (#1) | squashed branch-gone main-current
 merge-behind              | live | claimed pr pr-behind         | --merge | 3 | same | | Not yet: pull request #1 is behind main |
 merge-checks-failing      | live | claimed pr pr-failing        | --merge | 1 | same | 1 of 2 checks are failing | lint |
 merge-checks-pending      | live | claimed pr pr-pending        | --merge | 3 | same | | Not yet: 1 of 2 checks are still running |
