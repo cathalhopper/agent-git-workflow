@@ -47,7 +47,7 @@ Describe 'finish.ps1' {
 # array, and a number, which PowerShell parses before the script sees it.
 Describe 'finish.ps1 at a prompt' {
     It '<Typed>' -ForEach @(
-        @{ Typed = '$with = @{ Cleanup = $true; Sha = "0123abc" }; ./scripts/finish.ps1 @with'; Code = 1; Says = 'is named 0123abc' }
+        @{ Typed = '$with = @{ Cleanup = $true; Sha = ''0123abc'' }; ./scripts/finish.ps1 @with'; Code = 1; Says = 'is named 0123abc' }
         @{ Typed = './scripts/finish.ps1 -Cleanup -Sha 0123456'; Code = 1; Says = 'is named 0123456' }
         @{ Typed = './scripts/finish.ps1 -Cleanup -Sha:12e4567'; Code = 1; Says = 'is named 12e4567' }
         @{ Typed = './scripts/finish.ps1 -Merge:$false -Cleanup -Sha 0123abc'; Code = 1; Says = 'is named 0123abc' }
