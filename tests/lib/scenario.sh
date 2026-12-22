@@ -102,11 +102,35 @@ write_args() {
   done > "$BOX/args"
 }
 
+# Runs setup $1. Most rows start from the same one, and starting a process is slow on
+# Windows, so with TEST_CACHE set the first setup of a box is built once and copied after.
+run_setup() {
+  local word="$1" first="$2" old f text
+  if [ -z "${TEST_CACHE:-}" ] || [ "$first" -ne 1 ]; then
+    "setup_$(printf '%s' "$word" | tr '-' '_')"
+    return 0
+  fi
+  if [ ! -d "$TEST_CACHE/$word" ]; then
+    "setup_$(printf '%s' "$word" | tr '-' '_')"
+    printf '%s\n' "$BOX" > "$BOX/built-in"
+    mkdir -p "$TEST_CACHE"
+    cp -R "$BOX" "$TEST_CACHE/$word"
+    return 0
+  fi
+  cp -R "$TEST_CACHE/$word/." "$BOX/"
+  # The copy still names the box it was built in.
+  old=$(cat "$BOX/built-in")
+  for f in "$BOX/env" "$BOX/gh.json" "$BOX"/vars/* "$BOX"/*/.git/config; do
+    text=$(cat "$f")
+    printf '%s\n' "${text//"$old"/$BOX}" > "$f"
+  done
+}
+
 prepare() {
-  local word rc
+  local word rc first=0
   load_row "$1" "$2"
   if [ "$2" -eq 1 ]; then
-    make_box "$3"
+    make_box "$3"; first=1
   else
     BOX="$3"; fx_isolate
   fi
@@ -115,10 +139,11 @@ prepare() {
   for word in $SETUP; do
     [ "$word" != '+' ] || continue
     set +e
-    ( set -e; "setup_$(printf '%s' "$word" | tr '-' '_')" ) > "$BOX/setup.log" 2>&1
+    ( set -e; run_setup "$word" "$first" ) > "$BOX/setup.log" 2>&1
     rc=$?
     set -e
     [ "$rc" -eq 0 ] || { echo "setup '$word' failed:" >&2; cat "$BOX/setup.log" >&2; exit 2; }
+    first=0
   done
   write_args "$4"
   get_var CWD > "$BOX/cwd"

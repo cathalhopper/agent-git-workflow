@@ -34,6 +34,7 @@ scenario() {
   mkdir -p "$box"
   box=$(CDPATH='' cd -- "$box" && pwd -P)
   [ -z "${TEST_KEEP:-}" ] || echo "# $id: $box" >&3
+  export TEST_CACHE="$BATS_FILE_TMPDIR/cache"
   steps=$("$TEST_BASH" "$SCENARIO" steps "$id")
   for ((step = 1; step <= steps; step++)); do
     run run_step "$id" "$step" "$box"

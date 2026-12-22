@@ -91,10 +91,21 @@ cleanup-dry-run           | live | claimed pr landed            | --cleanup --dr
 cleanup-worktree          | live | claimed worktree pr landed   | --cleanup | 0 | moved | | | branch-gone worktree-gone main-current
 cleanup-from-main         | live | claimed pr landed on-main    | --cleanup --branch feat/api-rate-limiting | 0 | moved | | | branch-gone main-current
 cleanup-by-sha            | live | claimed pr landed no-gh      | --cleanup --sha {LANDED} | 0 | moved | | | branch-gone main-current
-cleanup-not-merged        | live | claimed pr                   | --cleanup | 1 | same | cannot confirm this branch was merged | | branch-kept
+cleanup-not-merged        | live | claimed pr                   | --cleanup | 1 | same | the local branch feat/api-rate-limiting holds work that is not proven to be on origin/main | | branch-kept
+cleanup-late-commit       | live | claimed pr landed unpushed   | --cleanup | 1 | same | the local branch feat/api-rate-limiting holds work that is not proven to be on origin/main | feat: allow a burst | branch-kept
+cleanup-late-push         | live | claimed pr landed remote-ahead | --cleanup | 1 | same | origin/feat/api-rate-limiting holds work that is not proven to be on origin/main | feat: refill the bucket | branch-kept
+cleanup-any-old-sha       | live | claimed old-commit           | --cleanup --sha {OLD} | 1 | same | the local branch feat/api-rate-limiting holds work that is not proven to be on origin/main | feat: add the token bucket | branch-kept
+cleanup-not-your-claim    | live | theirs old-commit            | --cleanup --sha {OLD} | 1 | same | you did not create this branch | Bob Example <bob@example.com> | branch-kept
+cleanup-base-moved        | live | claimed pr landed base-moved | --cleanup | 0 | moved | | | branch-gone main-current base-work-kept
 cleanup-unknown-sha       | live | claimed pr                   | --cleanup --sha 0123abc | 1 | same | no commit in this repository is named 0123abc | | branch-kept
 cleanup-dirty             | live | claimed pr landed dirty      | --cleanup | 1 | same | the primary checkout is on feat/api-rate-limiting and has uncommitted changes | | branch-kept
 cleanup-remote-unreachable | live | claimed pr landed origin-gone | --cleanup | 1 | same | git fetch could not reach origin | |
+
+# ---- git older than 2.38, which CI runs in an ubuntu:22.04 container with git 2.34
+old-git-report            | live,old-git | claimed                   | | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
+old-git-pr                | live,old-git | claimed unpushed no-gh    | --pr --testing "ran the suite" | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
+old-git-merge             | live,old-git | claimed pr                | --merge | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
+old-git-cleanup           | live,old-git | claimed old-commit        | --cleanup --sha {OLD} | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | | branch-kept
 
 # ---- pending: fix/finish-edge-cases
 report-behind             | pending | claimed base-moved        | | 0 | same | | 1 behind origin/main; merge-tree predicts no conflicts |
@@ -103,14 +114,3 @@ report-unpushed           | pending | claimed unpushed          | | 0 | same | |
 second-remote-broken      | pending | claimed broken-upstream   | | 0 | same | | git fetch could not update upstream |
 pr-not-your-pr            | pending | claimed pr pr-theirs unpushed | --pr --testing "ran the suite" | 1 | same | pull request #1 was opened by bob, not by you (alice) | |
 stop-on-stderr            | pending,ps1 | cloned                | | 1 | same | you are on main | | stop-on-stderr
-
-# ---- pending: fix/cleanup-proves-content-landed
-cleanup-late-commit       | pending | claimed pr landed unpushed     | --cleanup | 1 | same | feat/api-rate-limiting holds work that is not proven to be on origin/main | | branch-kept
-cleanup-late-push         | pending | claimed pr landed remote-ahead | --cleanup | 1 | same | origin/feat/api-rate-limiting holds work that is not proven to be on origin/main | | branch-kept
-cleanup-any-old-sha       | pending | claimed old-commit             | --cleanup --sha {OLD} | 1 | same | feat/api-rate-limiting holds work that is not proven to be on origin/main | | branch-kept
-cleanup-not-your-claim    | pending | theirs old-commit              | --cleanup --sha {OLD} | 1 | same | you did not create this branch | | branch-kept
-
-# ---- git older than 2.38, which CI runs in an ubuntu:22.04 container with git 2.34
-old-git-report            | pending,old-git | claimed                | | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
-old-git-pr                | pending,old-git | claimed unpushed no-gh | --pr --testing "ran the suite" | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
-old-git-cleanup           | pending,old-git | claimed old-commit     | --cleanup --sha {OLD} | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | | branch-kept

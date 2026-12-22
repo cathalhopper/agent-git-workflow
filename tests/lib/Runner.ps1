@@ -40,6 +40,7 @@ function Get-Scenario {
 function Initialize-Runner {
     $script:Suite = Join-Path ([System.IO.Path]::GetTempPath()) ('finish-tests-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $script:Suite | Out-Null
+    $env:TEST_CACHE = (Join-Path $script:Suite 'cache') -replace '\\', '/'
     $fakes = Join-Path (Split-Path $script:Here) 'fakes'
     $script:PathFirst = $fakes
     if ($script:OnWindows) {

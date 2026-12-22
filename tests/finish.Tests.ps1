@@ -19,6 +19,7 @@ BeforeAll {
 }
 
 AfterAll {
+    Remove-Item Env:TEST_CACHE
     if (-not $env:TEST_KEEP) { Remove-Item -Recurse -Force -LiteralPath $script:Suite }
 }
 
