@@ -64,8 +64,8 @@
     anyone deciding it should be. An override flag on this script is therefore not an
     escape hatch used in emergencies; it is effectively always on from the moment the
     tool is trusted. Every stop in this script corresponds to a rule in section 9 of the
-    document. If one fires, the answer is to fix the branch, or to do it by hand and take
-    responsibility for it.
+    document. If one fires, the answer is to fix the branch, or to report the stop and
+    wait - never to do the same operation by hand.
 
     EXIT CODES
       0  the stage completed. For a bare run: the checks ran. That is not an approval

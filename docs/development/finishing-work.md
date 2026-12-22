@@ -8,7 +8,7 @@ Where this document says `main`, read the base branch `scripts/finish.*` resolve
 
 ### The fast path — run the script
 
-Sections 1 to 7 are the steps the script runs; run them by hand if it fails. Three commands, in order, and you never touch `main`:
+Sections 1 to 7 are the steps the script runs. Three commands, in order, and you never touch `main`:
 
 ```powershell
 .\scripts\finish.ps1                                    # sections 1-2: reports, changes nothing
@@ -25,6 +25,8 @@ Sections 1 to 7 are the steps the script runs; run them by hand if it fails. Thr
 Add `-DryRun` / `--dry-run` to any stage to print the commands without running them; every line it prints says what a real run does, and none of it reports an action as taken. `-Cleanup` / `--cleanup` is the recovery path if a merge landed but cleanup did not: it confirms the squashed commit is on the base, then deletes the remote branch, the worktree and the local branch. A file the bare run flagged that the branch means to include is acknowledged on the `--pr` run with `--acknowledge <path,...>` (`-Acknowledge` in PowerShell); it accepts only paths that run flagged, and writes what you acknowledged into the pull-request body where a reviewer sees it. A project stop that needs a human assertion is answered with `--declare <name,...>` (`-Declare`), per §2 check 5.
 
 **Every stop names the section of this document that explains it**, and says whether this run already changed anything — `Nothing was changed`, or the commands under `Already done in this run`, which are not undone.
+
+**Run sections 1 to 7 by hand only when the script cannot run** — it does not start, or it ends on an error of its own because of the machine it is on, and prints no `Stop:` line. After a `Stop:`, never perform the same operation by hand: report the stop and wait. Where a stop, or its row in §8, prints a command, that command is the route and not a way round it.
 
 **What the bare run guarantees.** It creates no commit, no branch and no pull request; it deletes nothing; it changes no local branch, no working tree and nothing on the remote. It *does* update your remote-tracking refs, which is what makes its answers true.
 
@@ -340,6 +342,7 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 ## 9. Rules for agents
 
 - [ ] Run §2 in full and report the findings **before** opening a PR
+- [ ] After a `Stop:` from the script, report it and wait. Never perform the same operation by hand
 - [ ] Never push directly to `main`
 - [ ] Never force-push. Never `git rebase`. `--force-with-lease` is not an exception
 - [ ] Bring branches up to date with `git merge origin/main`, never by rebasing

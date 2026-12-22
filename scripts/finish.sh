@@ -70,7 +70,8 @@
 #   it should be. An override flag on this script is therefore not an escape hatch used in
 #   emergencies; it is effectively always on from the moment the tool is trusted. Every stop
 #   in this script corresponds to a rule in section 9 of the document. If one fires, the
-#   answer is to fix the branch or to do it by hand and take responsibility for it.
+#   answer is to fix the branch, or to report the stop and wait - never to do the same
+#   operation by hand.
 #
 # See docs/development/finishing-work.md for what this does and why.
 
