@@ -129,6 +129,63 @@ setup_secret() {
   push_branch "$(here)"
 }
 
+# Every fixture below is assembled for the same reason. $LITERAL is what a password assigned
+# in code looks like, and $A36 the length and alphabet of a token's tail.
+LITERAL='hunter2''hunter2X9'
+A36='abcdefghijklmnopqrstuvwxyz''0123456789'
+
+# Lines that name a credential and hold none.
+setup_ordinary_code() {
+  commit_file "$(here)" src/app.txt "$(cat <<'EOF'
+token = response.json()
+api_key: settings.OPENAI_API_KEY
+secret = config.client_secret
+password = hashlib.sha256(pw).hexdigest()
+refresh_token=request.args.get("t")
+token = os.getenv("TOKEN")
+token = "abcdefghijklmnopqrstuvwx"; retries = "12345"
+npm_config_registry, and tokens start xoxb-, xoxe-, sk-ant-, sk-proj-, glpat- or sk_live_
+EOF
+)" 'feat: read the credentials'
+  push_branch "$(here)"
+}
+
+# Lines 1, 3, 4 and 5 of src/app.txt assign a literal, and so does line 1 of the .ini.
+# Line 2 there and the .txt beside it hold the same value where the syntax has no literal.
+setup_literals() {
+  local q='"' w
+  w="$(here)"
+  commit_file "$w" src/app.txt "$(printf '%s\n' \
+    "password = $q$LITERAL$q" \
+    "password = $LITERAL" \
+    "API_KEY=${q}a8f5f167f44f4964""e6c998dee827110c$q" \
+    "token = os.getenv(${q}T$q) or None; client_secret = '$LITERAL'" \
+    "token = ${q}abcdefghijklmnopqrstuvwx$q, b_token = $q$LITERAL$q")" 'feat: literals'
+  commit_file "$w" 'conf/é app.ini' "DB_PASSWORD=$LITERAL" 'feat: a setting'
+  commit_file "$w" conf/app.txt "DB_PASSWORD=$LITERAL" 'docs: a setting'
+  push_branch "$w"
+}
+
+# One vendor token a line. Line 1 is a literal too, and the last line is only that.
+setup_vendor_tokens() {
+  local w
+  w="$(here)"
+  commit_file "$w" src/keys.txt "$(printf '%s\n' \
+    "token = \"gh""p_$A36\"" \
+    "-----BEGIN RSA PRIV""ATE KEY-----" \
+    "xo""xb-$A36" \
+    "xo""xe-1-$A36" \
+    "sk-""ant-api03-$A36" \
+    "sk-""proj-$A36" \
+    "sk_""live_$A36" \
+    "rk_""live_$A36" \
+    "gl""pat-$A36" \
+    "np""m_$A36" \
+    "password = \"$LITERAL\"")" 'feat: tokens'
+  commit_file "$w" .env "AWS_SECRET=AK""IA""ABCDEFGHIJKLMNOP" 'feat: an environment file'
+  push_branch "$w"
+}
+
 setup_workflows() {
   land_on_main .github/workflows/ci.yml 'name: ci' 'chore: add CI'
   git -C "$(here)" fetch -q

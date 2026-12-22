@@ -260,6 +260,11 @@ if [ "${BASH_SOURCE[0]:-$0}" = "$0" ]; then
       echo "usage: $0 [--export]"
       echo "       reports what this session can do. Changes nothing."
       ;;
-    *) env_capabilities_report ;;
+    '') env_capabilities_report ;;
+    *)
+      echo "unknown argument: $1" >&2
+      echo "usage: $0 [--export]" >&2
+      exit 2
+      ;;
   esac
 fi

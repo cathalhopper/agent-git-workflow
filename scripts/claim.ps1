@@ -56,6 +56,7 @@
                                  this run did not flag is a usage error
       -DraftPr                   open a draft pull request holding the claim
       -DryRun                    print the commands without running them
+      -h                         print this and exit
 
     They are read from $args rather than declared: PowerShell refuses a declared parameter
     with no value before the script runs, with the exit code of a stop. For that reason
@@ -105,16 +106,37 @@ $DraftPr = $false
 $DryRun  = $false
 $script:ClaimFlags = $false   # whether an option was given that only means something with -Claim
 
+$takesValue = @('-Claim', '-Scope', '-Touches', '-Split', '-Subject', '-Base', '-Acknowledge')
+$flagNames  = $takesValue + @('-DraftPr', '-DryRun', '-h', '-Help', '-?')
+
+# $Given as the flag it may be, without the colon that -Name:value and a splatted hashtable
+# leave on it.
+function Get-Word {
+    param([string]$Given)
+    return $Given -creplace '\A(-[A-Za-z]+):\z', '$1'
+}
+
 for ($i = 0; $i -lt $args.Count; $i++) {
-    $flag = "$($args[$i])"
+    $flag = Get-Word ([string]$args[$i])
     $value = ''
-    if ($flag -in @('-Claim', '-Scope', '-Touches', '-Split', '-Subject', '-Base', '-Acknowledge')) {
+    $on = $true
+    if ($flag -in $takesValue) {
         $i++
-        # An unquoted a,b arrives as an array.
-        if ($i -lt $args.Count) { $value = @($args[$i]) -join ',' }
-        if (-not $value) { Stop-Usage "$flag needs a value" }
+        # Cast from the array itself, which keeps the text of a number typed at a prompt. An
+        # unquoted a,b arrives as an array.
+        if ($i -lt $args.Count) {
+            $value = if ($args[$i] -is [array]) { $args[$i] -join ',' } else { [string]$args[$i] }
+        }
+        # Another flag there is a value left out: taken as text, it would turn -Scope -DryRun
+        # into a claim that is pushed.
+        if (-not $value -or (Get-Word $value) -in $flagNames) { Stop-Usage "$flag needs a value" }
     }
-    if ($flag -notin @('-Claim', '-DryRun')) { $script:ClaimFlags = $true }
+    elseif ($i + 1 -lt $args.Count -and ($args[$i + 1] -is [bool] -or $args[$i + 1] -is [switch])) {
+        # A value of the switch's own, as in -DryRun:$false.
+        $i++
+        $on = [bool]$args[$i]
+    }
+    if ($on -and $flag -notin @('-Claim', '-DryRun')) { $script:ClaimFlags = $true }
     switch ($flag) {
         '-Claim'       { $Claim = $value }
         '-Scope'       { $Scope = $value }
@@ -123,13 +145,20 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         '-Subject'     { $Subject = $value }
         '-Base'        { $Base = $value }
         '-Acknowledge' { $Acknowledge = $value }
-        '-DraftPr'     { $DraftPr = $true }
-        '-DryRun'      { $DryRun = $true }
+        '-DraftPr'     { $DraftPr = $on }
+        '-DryRun'      { $DryRun = $on }
+        { $_ -in '-h', '-Help', '-?' } {
+            # The help block at the top of this file, without its delimiters.
+            $text = [System.IO.File]::ReadAllText($PSCommandPath)
+            $from = $text.IndexOf('<#') + 2
+            Write-Host $text.Substring($from, $text.IndexOf('#>') - $from).Trim()
+            exit 0
+        }
         default {
             Stop-Usage @(
                 "unknown argument: $flag",
                 'usage: .\scripts\claim.ps1 [-Claim <type/name> -Scope <text> -Touches <globs> -Split <yes|no>] [options]',
-                "       run 'Get-Help .\scripts\claim.ps1 -Full' for the full list")
+                "       run '.\scripts\claim.ps1 -h' for the full list")
         }
     }
 }

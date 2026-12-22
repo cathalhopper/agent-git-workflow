@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+
 <#
 .SYNOPSIS
     Installs the tier 1 contributor tools on Windows: git and gh.
@@ -23,10 +24,22 @@
 .LINK
     docs/development/setting-up.md
 #>
-[CmdletBinding()]
-param()
 
+# No param block: PowerShell exits 1 on an argument one does not name, and setup.sh exits 2.
 Set-StrictMode -Version Latest
+
+foreach ($arg in $args) {
+    if ($arg -in '-h', '-Help', '-?') {
+        # The help block at the top of this file, without its delimiters.
+        $text = [System.IO.File]::ReadAllText($PSCommandPath)
+        $from = $text.IndexOf('<#') + 2
+        Write-Host $text.Substring($from, $text.IndexOf('#>') - $from).Trim()
+        exit 0
+    }
+    [Console]::Error.WriteLine("unknown argument: $arg")
+    [Console]::Error.WriteLine('usage: .\scripts\setup.ps1')
+    exit 2
+}
 
 # A failing cmdlet must abort here exactly as it does in setup.sh under
 # `set -euo pipefail`. The two helpers that expect a failure -- Get-ToolVersion and the

@@ -88,9 +88,15 @@ usage_error() {
   exit 2
 }
 
+# $1 is the flag name, $2 the count of remaining arguments including the flag, $3 the value.
+# Another flag there is a value left out: taken as text, it would turn --scope --dry-run into
+# a claim that is pushed.
 need_value() {
-  # $1 is the flag name, $2 the count of remaining arguments including the flag, $3 the value.
   if [ "$2" -lt 2 ] || [ -z "$3" ]; then usage_error "$1 needs a value"; fi
+  case "$3" in
+    --claim|--scope|--touches|--split|--subject|--base|--acknowledge|--draft-pr|--dry-run|-h|--help)
+      usage_error "$1 needs a value" ;;
+  esac
 }
 
 while [ $# -gt 0 ]; do
