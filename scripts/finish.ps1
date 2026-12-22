@@ -269,6 +269,16 @@ function Stop-RetryLater {
 
 # --------------------------------------------------------------------------- commands
 
+# $Value as one word PowerShell reads back unchanged: as it is where every character is
+# plain, and in single quotes otherwise. Every value a message puts on a command line goes
+# through it.
+function Format-ShellWord {
+    param([string]$Value)
+    if ($Value -cmatch '\A[A-Za-z0-9._/=:-]+\z') { return $Value }
+    # PowerShell reads the typographic quotes as quotes too, so each is doubled.
+    return "'" + ($Value -replace "(['\u2018\u2019\u201A\u201B])", '$1$1') + "'"
+}
+
 # THE ONLY PLACE IN THIS FILE THAT RUNS SOMETHING WHICH CHANGES STATE.
 # Search for 'Invoke-Mutating' and you have every mutation site in the script. Keep it
 # that way. Returns the exit code; callers decide what a failure means.
@@ -278,11 +288,9 @@ function Invoke-Mutating {
         [Parameter(Mandatory)][string[]]$Arguments
     )
 
-    # Quote anything with a space for display only. The real call passes every argument
-    # as a discrete word, so the quoting is never part of what git or gh receives.
-    $shown = ($Arguments | ForEach-Object {
-        if ($_ -match '[^A-Za-z0-9._/=:-]') { '"' + $_ + '"' } else { $_ }
-    }) -join ' '
+    # Quoted for display only. The real call passes every argument as a discrete word, so
+    # the quoting is never part of what git or gh receives.
+    $shown = ($Arguments | ForEach-Object { Format-ShellWord $_ }) -join ' '
 
     if ($DryRun) {
         Write-Host ("  [dry-run] {0} {1}" -f $Exe, $shown) -ForegroundColor DarkGray
@@ -1643,8 +1651,22 @@ function New-PullRequest {
 
     if ($DryRun) { $script:PrNumber = '(none - dry run)'; return }
 
-    $script:PrNumber = (gh pr view $script:BranchName --json number --jq .number) | Select-Object -First 1
-    $script:PrUrl    = (gh pr view $script:BranchName --json url --jq .url)       | Select-Object -First 1
+    # The pull request is open by here, so a read that fails is a stop that says so, never a
+    # number nobody has read.
+    $out = @(Invoke-Quiet { gh pr view $script:BranchName --json number,url --jq '[.number,.url]|@tsv' 2>&1 })
+    $rc = $LASTEXITCODE
+    $opened = "$(Get-GhOutput $out | Select-Object -First 1)" -split "`t"
+    if ($rc -ne 0 -or $opened.Count -lt 2 -or -not $opened[0] -or -not $opened[1]) {
+        $ghSaid = Get-GhError $out
+        $why = @()
+        if ($ghSaid) { $why += "gh said: $ghSaid" }
+        Stop-Now 'opened the pull request but could not read it back' ($why + @(
+            'gh pr create succeeded, so do not open another. Read it once gh answers, and check its',
+            'title and body before you merge it:',
+            "  gh pr view $(Format-ShellWord $script:BranchName)"))
+    }
+    $script:PrNumber = $opened[0]
+    $script:PrUrl    = $opened[1]
     Write-Good "opened #$($script:PrNumber)"
     Write-Plain $script:PrUrl
 }
@@ -1859,7 +1881,7 @@ function Merge-PullRequest {
         'Read the squashed commit off the log and finish the cleanup with it:',
         '',
         "  git log --oneline -5 origin/$($script:BaseName)",
-        "  .\scripts\finish.ps1 -Cleanup -Branch $($script:BranchName) -Sha <commit>")
+        "  .\scripts\finish.ps1 -Cleanup -Branch $(Format-ShellWord $script:BranchName) -Sha <commit>")
 
     if ($rc -ne 0) {
         $ghSaid = Get-GhError $out
@@ -2142,7 +2164,7 @@ function Remove-RemoteBranch {
         default {
             Write-Fine "remote branch $BranchRef could not be deleted, and origin could not be read to say"
             Write-Fine 'whether it is still there. Read it before reporting the claim retired:'
-            Write-Fine "  git ls-remote --heads origin $BranchRef"
+            Write-Fine "  git ls-remote --heads origin $(Format-ShellWord $BranchRef)"
             $script:CleanupNotes += 'remote branch not deleted (origin unreadable)'
         }
     }

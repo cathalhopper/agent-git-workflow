@@ -443,18 +443,24 @@ require_github_route() {
 # than no rehearsal. Failure is the caller's to handle.
 q() { "$@"; }
 
+# $1 as one word a shell reads back unchanged: as it is where every character is plain, and
+# in single quotes otherwise. Every value a message puts on a command line goes through it.
+shell_quote() {
+  case "$1" in
+    ''|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/=:-]*)
+      # Captured, because the sed on macOS ends its last line whether or not the input did.
+      printf "'%s'" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
 # THE ONLY PLACE IN THIS FILE THAT RUNS SOMETHING WHICH CHANGES STATE.
 # Grep for '^\s*run ' and you have every mutation site in the script. Keep it that way.
 run() {
-  # Quote anything with a space for display only. The real call below passes every
-  # argument as a discrete word, so the quoting is never part of what git or gh receives.
+  # Quoted for display only. The real call below passes every argument as a discrete word,
+  # so the quoting is never part of what git or gh receives.
   local shown='' a
-  for a in "$@"; do
-    case "$a" in
-      *[!A-Za-z0-9._/=:-]*) shown="$shown \"$a\"" ;;
-      *)                    shown="$shown $a" ;;
-    esac
-  done
+  for a in "$@"; do shown="$shown $(shell_quote "$a")"; done
   shown="${shown# }"
 
   if [ "$DRYRUN" -eq 1 ]; then
@@ -1667,8 +1673,22 @@ open_pull_request() {
     return 0
   fi
 
-  PR_NUMBER=$(gh pr view "$BRANCH" --json number --jq .number)
-  PR_URL=$(gh pr view "$BRANCH" --json url --jq .url)
+  # The pull request is open by here, so a read that fails is a stop that says so, never a
+  # silent end to the run.
+  local opened='' gh_said
+  opened=$(gh pr view "$BRANCH" --json number,url --jq '[.number,.url]|@tsv' 2>"$ERR_FILE") || opened=''
+  IFS=$'\t' read -r PR_NUMBER PR_URL <<EOF
+$opened
+EOF
+  if [ -z "$PR_NUMBER" ] || [ -z "$PR_URL" ]; then
+    gh_said=$(gh_error)
+    stop \
+      'opened the pull request but could not read it back' \
+      ${gh_said:+"gh said: $gh_said"} \
+      'gh pr create succeeded, so do not open another. Read it once gh answers, and check its' \
+      'title and body before you merge it:' \
+      "  gh pr view $(shell_quote "$BRANCH")"
+  fi
   good "opened #$PR_NUMBER"
   plain "$PR_URL"
 }
@@ -1857,7 +1877,7 @@ EOF
     'Read the squashed commit off the log and finish the cleanup with it:' \
     '' \
     "  git log --oneline -5 origin/$BASE" \
-    "  ./scripts/finish.sh --cleanup --branch $BRANCH --sha <commit>")
+    "  ./scripts/finish.sh --cleanup --branch $(shell_quote "$BRANCH") --sha <commit>")
 
   if [ "$rc" -ne 0 ]; then
     stop \
@@ -2113,7 +2133,7 @@ delete_remote_branch() {
     *)
       fine "remote branch $branch could not be deleted, and origin could not be read to say"
       fine 'whether it is still there. Read it before reporting the claim retired:'
-      fine "  git ls-remote --heads origin $branch"
+      fine "  git ls-remote --heads origin $(shell_quote "$branch")"
       add_cleanup 'remote branch not deleted (origin unreadable)'
       ;;
   esac
