@@ -8,7 +8,7 @@ Where this document says `main`, read the base branch `scripts/finish.*` resolve
 
 ### The fast path — run the script
 
-Sections 1 to 7 are the steps the script runs; run them by hand if it fails. Three commands, in order, and you never touch `main`:
+Sections 1 to 7 are the steps the script runs. Three commands, in order, and you never touch `main`:
 
 ```powershell
 .\scripts\finish.ps1                                    # sections 1-2: reports, changes nothing
@@ -24,7 +24,9 @@ Sections 1 to 7 are the steps the script runs; run them by hand if it fails. Thr
 
 Add `-DryRun` / `--dry-run` to any stage to print the commands without running them; every line it prints says what a real run does, and none of it reports an action as taken. `-Cleanup` / `--cleanup` is the recovery path if a merge landed but cleanup did not: it confirms the branch is yours and its content is on the base, per §6, then deletes the remote branch, the worktree and the local branch. `--branch <name>` (`-Branch`) names the branch when you are not on it. `--sha <commit>` (`-Sha`) is optional: the script checks that commit is on the base and reports it, and never takes it as proof that the branch landed. A file the bare run flagged that the branch means to include is acknowledged on the `--pr` run with `--acknowledge <path,...>` (`-Acknowledge` in PowerShell); it accepts only paths that run flagged, and writes what you acknowledged into the pull-request body where a reviewer sees it. A project stop that needs a human assertion is answered with `--declare <name,...>` (`-Declare`), per §2 check 5.
 
-**Every stop names the section of this document that explains it**, and says whether this run already changed anything — `Nothing was changed`, or the commands under `Already done in this run`, which are not undone.
+**Every stop names the section of this document that explains it**, and says whether this run already changed anything — `Nothing was changed`, or the commands under `Already done in this run`, which are not undone. A stop, a `Not yet:` and a usage error go to stderr, and the report to stdout. The exit code is 0 where the stage completed, 1 for a stop, 2 for a usage error and 3 for not yet.
+
+**Run sections 1 to 7 by hand only when the script cannot run** — it does not start, or it ends on an error of its own because of the machine it is on, and prints no `Stop:` line. After a `Stop:`, never perform the same operation by hand: report the stop and wait. Where a stop, or its row in §8, prints a command, that command is the route and not a way round it.
 
 **What the bare run guarantees.** It creates no commit, no branch and no pull request; it deletes nothing; it changes no local branch, no working tree and nothing on the remote. It *does* update your remote-tracking refs, which is what makes its answers true.
 
@@ -46,7 +48,7 @@ Two places where the script differs from the literal commands below:
 Five preconditions. If any fails, stop and resolve it before going further.
 
 - [ ] **Working tree is clean.** `git status --porcelain` returns nothing.
-- [ ] **Your view of the remote is current.** `git fetch --all --prune`. If the fetch fails, stop.
+- [ ] **Your view of the remote is current.** `git fetch --prune origin`. If the fetch fails, stop.
 - [ ] **You are on the branch you are finishing.** `git rev-parse --abbrev-ref HEAD`
 - [ ] **You created this branch.** The claim commit's author is you: `git log origin/main..HEAD --reverse --format='%an <%ae>' | head -1`
 - [ ] **`gh` is installed and authenticated.** `gh auth status` — see [`setting-up.md`](setting-up.md) §3.3 if not.
@@ -68,7 +70,7 @@ Without `--scope` the script stops at `the first commit on this branch is not a 
 
 ## 2. Is it actually finished?
 
-Run all of it and report what you found before opening anything.
+Run all of it and report what you found before opening anything. The bare run also says how far the branch is behind its base, where a merge conflicts, and which commits are not pushed. Each is a finding: a predicted conflict is §3's to resolve.
 
 **1. Does the work match the claim?**
 
@@ -108,12 +110,14 @@ Do not open a PR you already know is red.
 
 | Finding | Matches | Gate |
 |---|---|---|
-| `credentials` | `.env`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `*.pfx` | `--acknowledge` |
-| `editor or OS` | `.vscode/`, `.idea/`, `*.swp`, `.DS_Store`, `Thumbs.db` | `--acknowledge` |
-| `lockfile` | the file names in `LOCKFILES` | `--acknowledge` |
-| `repo-governing` | the patterns in `GOVERNING_PATHS` | `--acknowledge` |
+| `credentials` | `.env`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `*.pfx`, in any case | `--acknowledge` |
+| `editor or OS` | `.vscode/`, `.idea/`, `*.swp`, `.DS_Store`, `Thumbs.db`, in any case | `--acknowledge` |
+| `lockfile` | the file names in `LOCKFILES`, case-sensitive | `--acknowledge` |
+| `repo-governing` | the patterns in `GOVERNING_PATHS`, case-sensitive | `--acknowledge` |
 | `binary file` | an added file `.gitattributes` marks `binary` | `--acknowledge` |
-| `debug scaffolding` | the content of an added line matching the built-in leftover pattern or `SCAFFOLDING_PATTERN`, outside the shipped `scripts/finish.*`, `setup.*` and `env-capabilities.*` | none — a finding only |
+| `debug scaffolding` | the content of an added line matching the built-in leftover pattern or `SCAFFOLDING_PATTERN`, case-sensitive, outside the shipped `scripts/finish.*`, `setup.*` and `env-capabilities.*` | none — a finding only |
+| `behind the base` | commits on `origin/main` the branch does not hold, and the files `git merge-tree` predicts a merge conflicts in | none — a finding only, on the bare run |
+| `not pushed` | commits not on `origin/<branch>`, or a branch `origin` does not have | none — a finding only, on the bare run |
 | `large diff` | more changed lines than `LARGE_DIFF_LINES` | none — a finding only |
 | a credential in an added line | a vendor token prefix or a private key header anywhere in the content, and a secret, token or password assigned a literal value. A value that reads a credential from the environment is not one | **a stop, with no flag.** Change the line |
 
@@ -179,7 +183,7 @@ Notes:    Bucket size left as a named constant - tuning is a follow-up, not this
 
 `Touches` is the **actual** file list from `git diff --stat`, not the guess in the claim. `Testing` says what you ran, not what you believe. `Notes` carries anything a reader would otherwise have to reconstruct — deliberate omissions, follow-up work, decisions that could reasonably have gone the other way. The script adds what you acknowledged and what you declared.
 
-**If `gh` cannot run here**, the `--pr` run merges the base in and pushes, then prints the title and body and exits 3. Open the pull request with those values: by hand at the `pull/new/<branch>` URL git prints, or, in an agent session with GitHub tools, with those tools. The web form is not a reason to skip §2. Where `origin` is not on a GitHub host `gh` is logged in to, `scripts/env-capabilities.*` says so, and `--merge` stops naming that as the cause.
+**If `gh` cannot run here**, the `--pr` run merges the base in and pushes, then prints the title and body and exits 3. Open the pull request with those values: by hand at the `pull/new/<branch>` URL git prints, or, in an agent session with GitHub tools, with those tools. The web form is not a reason to skip §2. Where `origin` is not on a GitHub host `gh` is logged in to, `scripts/env-capabilities.*` says so, and `--merge` stops naming that as the cause. It reads an SSH host alias, such as `git@github-work:<owner>/<repo>`, through `ssh -G`.
 
 **Draft PRs.** Use `--draft` for work you want visible but not landable. A draft tells the next person's [`starting-new-work.md`](starting-new-work.md) §2 check 4 that the work exists *and* that it is not finished.
 
@@ -314,13 +318,14 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 | `git <version> is too old: this script needs 2.38 or newer`, or `git's version could not be read` | The first `git` on `PATH` is older than 2.38, or answers `git --version` with no version | Upgrade it: [`setting-up.md`](setting-up.md) §3.1 |
 | `git will not read a repository here` | `git rev-parse --git-dir` failed, and git's own line above the stop says which reason: no repository at this path, or a checkout git refuses — `detected dubious ownership`, which a container, a sandbox and a network or cloud-synced path all produce | Act on what git said. Where it names dubious ownership, run the `git config --global --add safe.directory <path>` line git prints with it |
 | `git fetch could not reach origin` | The fetch failed, and `origin` does not answer `git ls-remote` either | Fix the connection and re-run. Every check reads remote-tracking refs, and one against a stale remote answers with an authority it has not earned |
-| `git fetch failed on <remote>, not on origin` | `git fetch --all` exits non-zero when any remote fails, and the one that failed is another remote in this checkout — a fork keeps its `upstream` here | Fix that remote's URL, or remove it with `git remote remove <name>`, then re-run. `origin` answers |
-| `git fetch --all --prune failed` | The fetch failed while `origin` and every other remote answer a read, so the connection is not the cause | Act on what git said above the stop, then re-run |
+| `warning  git fetch could not update <remote>` (a warning, not a stop) | Another remote in this checkout does not fetch — a fork keeps its `upstream` here. The run reads `origin` alone and goes on | Fix that remote's URL, or remove it with `git remote remove <name>` |
+| `git fetch --prune origin failed` | The fetch failed while `origin` answers a read, so the connection is not the cause | Act on what git said above the stop, then re-run |
+| `workflow.conf: SCAFFOLDING_PATTERN …` (exit 2) | The pattern is not valid, or holds a form the bash and PowerShell scripts read differently | Rewrite it with what the comment above the key in `scripts/workflow.conf` allows |
 | `the working tree is not clean` | Uncommitted changes exist in exactly one place | Decide what they are for and commit or remove them yourself. The script never stashes them |
 | `you did not create this branch` | The claim commit's author is not your git identity. Every stage checks it, `--cleanup` included | Tell the owner it looks ready, and wait. If the base the stop names is wrong, re-run with `--base <branch>` instead |
 | `origin/<base> does not exist` | The resolved base is not on the remote, usually because `origin/HEAD` is unset and the base is not `main` | Set `DEFAULT_BASE` in `scripts/workflow.conf` |
 | `cannot tell which base branch this branch targets` | Two candidate bases are equally distant from `HEAD`, and the script does not guess | Say which: `--base <branch>` (`-Base` in PowerShell). See [`starting-new-work.md`](starting-new-work.md) §4.3 |
-| `some changed files need a decision` | A path from the §2 check 5 table was flagged | Look at each one. If it belongs, re-run with `--acknowledge <path,...>` |
+| `some changed files need a decision` | A path from the §2 check 5 table was flagged | Look at each one. Add the ones that belong to the same `--pr` run with `--acknowledge "<path,...>"`. The stop lists the paths and does not write that command for you |
 | a project scan stops, naming a `--declare` value | `scripts/finish-project.*` found a change that needs a human assertion | If intended, re-run with `--declare <name>`. If not, investigate before anything else |
 | `--declare names something no scan asked for` (exit 2) | The declared name matched no stop on this run | Remove it. A declaration only answers a stop that fired |
 | `an added line looks like a credential` | The secret scan matched an added line | Change the line. There is no flag to wave it through |
@@ -331,11 +336,15 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 | `the merge failed without conflicting` | `git merge origin/<base>` exited non-zero and no file is conflicted: a hook that refused the merge, histories with nothing in common, a merge driver, or local changes the merge would overwrite | Read git's own output above the stop, act on what it names, then run `--pr` again |
 | `git merge --abort did not end the merge` (at §3) | `MERGE_HEAD` is set after the abort, so the merge is in progress and the working tree holds part of it | Read `git status` on the branch, then end the merge yourself: `git merge --abort`. The script attempts it once and goes no further |
 | `git merge --abort failed, and no merge is in progress` (at §3) | The abort exited non-zero and `MERGE_HEAD` is unset, so what the working tree holds is what git left in it | Read `git status` and decide what those changes are before running anything else |
+| `pull request #<n> was opened by <login>, not by you` | The branch has an open pull request, and its author is not the login `gh` reports. `--pr` reads this before it merges or pushes anything | Never change a pull request you did not open. Tell its author what you have, and wait |
+| `a pull request already exists for this branch and its state is <state>` | The branch's pull request is merged or closed. `--pr` reads this before it merges or pushes anything | A merged one: finish with `--cleanup`. A closed one: ask the user before reopening it |
 | `gh pr create failed` | `gh` refused after the branch was pushed | Read gh's message above the stop. The branch is pushed, as `Already done in this run` lists; fix the cause and re-run `--pr` |
+| `opened the pull request but could not read it back` | `gh pr create` succeeded, as `Already done in this run` lists, and the `gh pr view` after it failed or answered nothing | Do not open another. Read the pull request once `gh` answers, then continue from §5 |
 | `there is no pull request for this branch` | `--merge` ran before `--pr` opened one | Run `--pr` first |
 | `gh could not read the pull request for this branch` | `gh` failed for a reason it names, such as `origin` not being a GitHub host | Act on what gh said. Where no GitHub route exists, land the branch through the remote's own review and run `--cleanup` |
+| `the title of pull request #<n> cannot be used as the squash subject` | The title on GitHub is empty or holds a double quote, which PowerShell 5.1 cannot pass to `gh` intact | Change the title with `gh pr edit <n> --title "<type>: <outcome>"`, then re-run `--merge` |
 | `gh could not read your GitHub login` | `gh api user` returns no login: a token without the `read:user` scope, a lapsed SSO authorisation, or an error from GitHub. The author check compares that login against the pull request's author, and the script never guesses it | Act on what gh said, then `gh auth status`. Authenticate again where that is the cause: [`setting-up.md`](setting-up.md) §3.3 |
-| `this stage needs a route to GitHub, and there is none` | No usable `gh`: a cloud session, or `origin` not on a host `gh` is logged in to | Follow the route the stop prints |
+| `this stage needs a route to GitHub, and there is none` | No usable `gh`: `origin` is not on a GitHub host `gh` is logged in to, or this is a cloud session without one | Follow the route the stop prints |
 | `this branch was cut from origin/<a>, but resolves to origin/<b>` | The branch carries commits of one long-lived branch that its resolved base lacks: a hotfix cut from `develop`, or a feature cut from `main` | If it belongs on `<a>`, re-run with `--base <a>`. If it belongs on `<b>`, it was cut from the wrong branch: report it and wait |
 | `note  ALT_BASES lists <branch>, which origin/<default> contains` (a note, not a stop) | `ALT_BASES` names a branch the default merges from, so no branch can be told apart by it | Move it to `BASE_BY_PREFIX` in `scripts/workflow.conf` |
 | `no commit in this repository is named <sha>` | The squashed commit resolves to nothing: a truncated or mistyped `--sha` (`-Sha` in PowerShell), or a commit this repository has never held | Read the SHA off `git log --oneline origin/<base>` and re-run, or leave `--sha` out: cleanup does not need it |
@@ -355,7 +364,7 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 | `worktree could not be removed` (after the merge) | The worktree holds modified or untracked files, and git will not delete them | Look at what is in it. Commit or remove it, then `git worktree remove <path>` from the primary checkout |
 | `worktree emptied, but its directory is still there` (after the merge) | Git removed the checkout and deregistered the worktree, then could not delete the directory, because a process is sitting in it | Leave that directory in every shell that is in it, look at what the directory still holds, then delete it with `rmdir <path>`. `git worktree remove` no longer applies: it is not a worktree |
 | `remote branch <branch> could not be deleted - it still reads as a claim` (after the merge) | The delete ran, and `origin` lists the branch after it | Delete it from a session that reaches `origin`: `git push origin --delete <branch>`. Until it is gone, [`starting-new-work.md`](starting-new-work.md) §2 reads it as an active claim |
-| `origin could not be read to say whether it is still there` (after the merge) | `git ls-remote` failed: no route to the host, an expired credential, or an error from GitHub | Read it yourself: `git ls-remote --heads origin <branch>`, and delete the branch if it is there |
+| `origin could not be read to say whether it is still there` (after the merge) | `git ls-remote` failed: no route to the host, an expired credential, or an error from GitHub | Read it yourself: `git ls-remote origin refs/heads/<branch>`, and delete the branch if it is there |
 | `local branch <branch> was not deleted` (after the merge) | The ref is still there after `git branch -D`, which refuses a branch checked out in a worktree this run left in place | Act on the worktree row above, then `git branch -D <branch>` from the primary checkout |
 
 ---
@@ -363,6 +372,7 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 ## 9. Rules for agents
 
 - [ ] Run §2 in full and report the findings **before** opening a PR
+- [ ] After a `Stop:` from the script, report it and wait. Never perform the same operation by hand
 - [ ] Never push directly to `main`
 - [ ] Never force-push. Never `git rebase`. `--force-with-lease` is not an exception
 - [ ] Bring branches up to date with `git merge origin/main`, never by rebasing

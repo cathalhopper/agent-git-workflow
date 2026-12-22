@@ -8,7 +8,7 @@ Every step is something you do once. Nothing here edits the shipped scripts or p
 
 An agent adopting this runs from the root of the adopting repository, never from a clone of this one, and reads this clone only as the source it copies from.
 
-The workflow needs git 2.38 or newer, a GitHub `origin` and `gh`. Without `gh`, only the bare run of `scripts/finish.*` works.
+The workflow needs git 2.38 or newer, a GitHub `origin` and `gh`. Without `gh`, the bare run of `scripts/finish.*` and `--cleanup` work, `--pr` pushes and prints what to open the pull request with, and `--merge` stops.
 
 An agent adopting this asks the user each question below and waits for the answers. On a new repository most answers are "none yet", and the default stands.
 
@@ -84,7 +84,7 @@ Every key has a default, so start with the ones that are wrong for you.
 | `CHECK_COMMAND`, `CHECK_COMMAND_WINDOWS` | Your one local check command is not `scripts/check.*`. None ships with this set: write it, or name yours here |
 | `LOCKFILES` | Your ecosystem's lockfile is not in the list |
 | `GOVERNING_PATHS` | A file changes the rules for everyone, such as a pinned toolchain file. Narrow `scripts/*` to the shipped scripts if the project keeps others there |
-| `SCAFFOLDING_PATTERN` | Your language has a debug leftover the built-in pattern misses, such as `print\(` in Python or `fmt\.Println` in Go |
+| `SCAFFOLDING_PATTERN` | Your language has a debug leftover the built-in pattern misses, such as `print\(` in Python or `fmt\.Println` in Go. The comment above the key says which expressions both shells accept |
 | `LARGE_DIFF_LINES` | 2000 changed lines is the wrong threshold for a finding |
 
 With `DEFAULT_BASE=develop`, the adoption lands on `develop`, and `scripts/finish.*` reaches `main` only with the next release. A `hotfix/` branch cut from `main` before that has no scripts: release first.
