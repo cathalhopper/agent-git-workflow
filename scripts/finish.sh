@@ -1338,7 +1338,7 @@ scan_secrets() {
   # A vendor prefix with enough of a token after it, or a private key header, is
   # unambiguous: the line is a stop whatever else it says, and no flag clears it. The
   # trailing length is what keeps npm_config_registry, or a prefix named in prose, out.
-  vendor='ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|gh[ousr]_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-|AIza[0-9A-Za-z_-]{35}'
+  vendor='ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|gh[ousr]_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9-]{20,}|AIza[0-9A-Za-z_-]{35}'
   key='sk-(ant|proj)-[A-Za-z0-9_-]{32,}|[sr]k_live_[A-Za-z0-9]{24,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|xoxe-[A-Za-z0-9-]{20,}'
   vendor="$vendor|(^|[^A-Za-z0-9])($key)"
 

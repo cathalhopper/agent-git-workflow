@@ -120,7 +120,7 @@ Do not open a PR you already know is red.
 | `not pushed` | commits not on `origin/<branch>`, or a branch `origin` does not have | none — a finding only, on the bare run |
 | `large diff` | more changed lines than `LARGE_DIFF_LINES` | none — a finding only |
 | `possible secret` | an added line that assigns a quoted literal to a name holding `secret`, `token`, `passwd`, `password` or `api_key`, in any case: 16 characters or more from letters, digits and `_+/=.-`, with a letter and a digit among them. In `.env*`, `*.ini`, `*.properties` and `*.cfg` files the value needs no quotes | `--acknowledge "secret:<path>:<line>"` |
-| a credential in an added line | a private key header, or a vendor's token prefix with a token's length after it: GitHub, AWS, Google, Slack, Anthropic, OpenAI, Stripe, GitLab and npm. For Slack the prefix alone is enough. A line that also matches `possible secret` is this one alone | **a stop, with no flag.** Remove it, per §8 |
+| a credential in an added line | a private key header, or a vendor's token prefix with a token's length after it: GitHub, AWS, Google, Slack, Anthropic, OpenAI, Stripe, GitLab and npm. A line that also matches `possible secret` is this one alone | **a stop, with no flag.** Remove it, per §8 |
 
 **What a project adds.** `scripts/finish-project.sh` and `scripts/finish-project.ps1`, when present, run the project's own scans after these. A project scan that needs a human assertion stops unless the run declares it by name with `--declare <name>`, and the declaration is written into the pull-request body. `--declare` refuses any name no scan asked for on that run, so it cannot pre-authorise a stop that has not fired. `scripts/finish-project.sh.example` carries the contract.
 
