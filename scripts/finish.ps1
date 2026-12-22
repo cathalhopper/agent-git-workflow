@@ -38,7 +38,7 @@
     under -DryRun, because every answer this script gives depends on it. Nothing else in
     this file mutates anything.
 
-      git fetch --all --prune
+      git fetch --prune <remote>                 origin, then every other remote
       git merge origin/<base>
       git merge --abort
       git push -u origin <branch>
@@ -375,52 +375,43 @@ function Format-GitSaid {
 }
 
 # The fetch is the one mutating command -DryRun still performs; the header says why.
-# `git fetch --all --prune` exits non-zero when ANY remote fails, so a fork whose upstream
-# no longer resolves fails it while origin fetched perfectly. Which of those happened is
-# read from the remotes themselves with a read-only `git ls-remote`, never from git's
-# message. $Phrase ends the headline, and is empty everywhere but after the merge.
+# origin is the only remote anything here reads, so origin is the only one whose failure
+# stops the run. Every other remote is fetched too and a failure there is a warning: a fork
+# whose upstream no longer resolves has nothing to do with this branch. Why origin failed is
+# read from origin with a read-only `git ls-remote`, never from git's message. $Phrase ends
+# the headline, and is empty everywhere but after the merge.
 function Invoke-FetchAll {
     param([string]$Phrase = '')
 
-    Write-Host '  + git fetch --all --prune' -ForegroundColor DarkGray
-    $out = @(Invoke-Quiet { git fetch --all --prune 2>&1 })
-    if ($LASTEXITCODE -eq 0) { return }
-    $fetchSaid = Get-GitSaid $out
-
-    $originOut = @(Invoke-Quiet { git ls-remote --heads origin 2>&1 })
+    Write-Host '  + git fetch --prune origin' -ForegroundColor DarkGray
+    $out = @(Invoke-Quiet { git fetch --prune origin 2>&1 })
     if ($LASTEXITCODE -ne 0) {
-        Stop-Now "git fetch could not reach origin$Phrase" ((Format-GitSaid (Get-GitSaid $originOut)) + @(
-            'your view of the remote is stale, so every check that reads it would be answering',
-            'from old information. Fix the connection and re-run - do not proceed on this'))
-    }
+        $fetchSaid = Get-GitSaid $out
 
-    $failed = @()
-    $said = @()
-    foreach ($name in @(git remote)) {
-        if (-not $name -or $name -eq 'origin') { continue }
-        if (-not (Test-SafeRef $name)) { continue }
-        $probe = @(Invoke-Quiet { git ls-remote --heads $name 2>&1 })
+        $originOut = @(Invoke-Quiet { git ls-remote --heads origin 2>&1 })
         if ($LASTEXITCODE -ne 0) {
-            $failed += $name
-            if ($said.Count -eq 0) { $said = Get-GitSaid $probe }
+            Stop-Now "git fetch could not reach origin$Phrase" ((Format-GitSaid (Get-GitSaid $originOut)) + @(
+                'your view of the remote is stale, so every check that reads it would be answering',
+                'from old information. Fix the connection and re-run - do not proceed on this'))
         }
+
+        Stop-Now "git fetch --prune origin failed$Phrase" ((Format-GitSaid $fetchSaid) + @(
+            'origin answers, so the connection is not what failed. Act on what git said, then',
+            're-run - the refs every check below reads are the ones this fetch could not update'))
     }
 
-    if ($failed.Count -gt 0) {
-        Stop-Now ("git fetch failed on {0}, not on origin{1}" -f ($failed -join ', '), $Phrase) `
-            ((Format-GitSaid $said) + @(
-            'origin answers, so origin is not what failed. This repository has a remote that',
-            'does not resolve - a fork keeps its upstream here - and one failed remote is enough',
-            'to fail the whole fetch. Fix that remote or remove it, then re-run:',
-            '',
-            '  git remote -v',
-            '  git remote remove <name>'))
+    foreach ($name in @(git remote)) {
+        if (-not $name -or $name -ceq 'origin') { continue }
+        if (-not (Test-SafeRef $name)) { continue }
+        # The setting that keeps a remote out of `git fetch --all` keeps it out of this.
+        $skip = (Invoke-Quiet { git config --type=bool --get "remote.$name.skipFetchAll" 2>$null }) | Select-Object -First 1
+        if ($skip -eq 'true') { continue }
+        Write-Host "  + git fetch --prune $name" -ForegroundColor DarkGray
+        $out = @(Invoke-Quiet { git fetch --prune $name 2>&1 })
+        if ($LASTEXITCODE -eq 0) { continue }
+        Write-Action "warning       git fetch could not update $name. Nothing here reads it, so the run goes on"
+        foreach ($line in (Get-GitSaid $out)) { Write-Fine "              $line" }
     }
-
-    Stop-Now "git fetch --all --prune failed$Phrase" ((Format-GitSaid $fetchSaid) + @(
-        'origin answers, and so does every other remote here, so the connection is not what',
-        'failed. Act on what git said, then re-run - the refs every check below reads are the',
-        'ones this fetch could not update'))
 }
 
 # Refs and SHAs are validated before they are ever handed to git. No git subcommand or

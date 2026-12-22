@@ -46,7 +46,7 @@ Two places where the script differs from the literal commands below:
 Five preconditions. If any fails, stop and resolve it before going further.
 
 - [ ] **Working tree is clean.** `git status --porcelain` returns nothing.
-- [ ] **Your view of the remote is current.** `git fetch --all --prune`. If the fetch fails, stop.
+- [ ] **Your view of the remote is current.** `git fetch --prune origin`. If the fetch fails, stop.
 - [ ] **You are on the branch you are finishing.** `git rev-parse --abbrev-ref HEAD`
 - [ ] **You created this branch.** The claim commit's author is you: `git log origin/main..HEAD --reverse --format='%an <%ae>' | head -1`
 - [ ] **`gh` is installed and authenticated.** `gh auth status` — see [`setting-up.md`](setting-up.md) §3.3 if not.
@@ -302,8 +302,8 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 |---|---|---|
 | `git will not read a repository here` | `git rev-parse --git-dir` failed, and git's own line above the stop says which reason: no repository at this path, or a checkout git refuses — `detected dubious ownership`, which a container, a sandbox and a network or cloud-synced path all produce | Act on what git said. Where it names dubious ownership, run the `git config --global --add safe.directory <path>` line git prints with it |
 | `git fetch could not reach origin` | The fetch failed, and `origin` does not answer `git ls-remote` either | Fix the connection and re-run. Every check reads remote-tracking refs, and one against a stale remote answers with an authority it has not earned |
-| `git fetch failed on <remote>, not on origin` | `git fetch --all` exits non-zero when any remote fails, and the one that failed is another remote in this checkout — a fork keeps its `upstream` here | Fix that remote's URL, or remove it with `git remote remove <name>`, then re-run. `origin` answers |
-| `git fetch --all --prune failed` | The fetch failed while `origin` and every other remote answer a read, so the connection is not the cause | Act on what git said above the stop, then re-run |
+| `warning  git fetch could not update <remote>` (a warning, not a stop) | Another remote in this checkout does not fetch — a fork keeps its `upstream` here. The run reads `origin` alone and goes on | Fix that remote's URL, or remove it with `git remote remove <name>` |
+| `git fetch --prune origin failed` | The fetch failed while `origin` answers a read, so the connection is not the cause | Act on what git said above the stop, then re-run |
 | `the working tree is not clean` | Uncommitted changes exist in exactly one place | Decide what they are for and commit or remove them yourself. The script never stashes them |
 | `you did not create this branch` | The claim commit's author is not your git identity | Tell the owner it looks ready, and wait. If the base the stop names is wrong, re-run with `--base <branch>` instead |
 | `origin/<base> does not exist` | The resolved base is not on the remote, usually because `origin/HEAD` is unset and the base is not `main` | Set `DEFAULT_BASE` in `scripts/workflow.conf` |

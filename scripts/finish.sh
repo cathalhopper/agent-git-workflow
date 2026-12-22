@@ -44,7 +44,7 @@
 #   under --dry-run, because every answer this script gives depends on it. Nothing else
 #   in this file mutates anything.
 #
-#     git fetch --all --prune
+#     git fetch --prune <remote>                 origin, then every other remote
 #     git merge origin/<base>
 #     git merge --abort
 #     git push -u origin <branch>
@@ -534,54 +534,48 @@ git_said() {
 }
 
 # The fetch is the one mutating command --dry-run still performs; the header says why.
-# `git fetch --all --prune` exits non-zero when ANY remote fails, so a fork whose upstream
-# no longer resolves fails it while origin fetched perfectly. Which of those happened is
-# read from the remotes themselves with a read-only `git ls-remote`, never from git's
-# message. $1 is a phrase the headline ends with, empty everywhere but after the merge.
+# origin is the only remote anything here reads, so origin is the only one whose failure
+# stops the run. Every other remote is fetched too and a failure there is a warning: a fork
+# whose upstream no longer resolves has nothing to do with this branch. Why origin failed is
+# read from origin with a read-only `git ls-remote`, never from git's message. $1 is a
+# phrase the headline ends with, empty everywhere but after the merge.
 fetch_all() {
-  local phrase="$1" fetch_said said='' failed='' name
-  printf '  %s+ git fetch --all --prune%s\n' "$DIM" "$RESET"
-  git fetch --all --prune >/dev/null 2>"$ERR_FILE" && return 0
-  fetch_said=$(git_said)
+  local phrase="$1" fetch_said said='' name
+  printf '  %s+ git fetch --prune origin%s\n' "$DIM" "$RESET"
+  if ! git fetch --prune origin >/dev/null 2>"$ERR_FILE" </dev/null; then
+    fetch_said=$(git_said)
 
-  if ! git ls-remote --heads origin >/dev/null 2>"$ERR_FILE"; then
-    said=$(git_said)
+    if ! git ls-remote --heads origin >/dev/null 2>"$ERR_FILE" </dev/null; then
+      said=$(git_said)
+      stop \
+        "git fetch could not reach origin$phrase" \
+        ${said:+"git said:"} ${said:+"$said"} \
+        'your view of the remote is stale, so every check that reads it would be answering' \
+        'from old information. Fix the connection and re-run - do not proceed on this'
+    fi
+
     stop \
-      "git fetch could not reach origin$phrase" \
-      ${said:+"git said:"} ${said:+"$said"} \
-      'your view of the remote is stale, so every check that reads it would be answering' \
-      'from old information. Fix the connection and re-run - do not proceed on this'
+      "git fetch --prune origin failed$phrase" \
+      ${fetch_said:+"git said:"} ${fetch_said:+"$fetch_said"} \
+      'origin answers, so the connection is not what failed. Act on what git said, then' \
+      're-run - the refs every check below reads are the ones this fetch could not update'
   fi
 
   while IFS= read -r name; do
     [ -n "$name" ] && [ "$name" != 'origin' ] || continue
     safe_ref "$name" || continue
-    if ! git ls-remote --heads "$name" >/dev/null 2>"$ERR_FILE"; then
-      failed="${failed}${failed:+, }$name"
-      [ -n "$said" ] || said=$(git_said)
+    # The setting that keeps a remote out of `git fetch --all` keeps it out of this.
+    [ "$(git config --type=bool --get "remote.$name.skipFetchAll" 2>/dev/null || true)" != 'true' ] || continue
+    printf '  %s+ git fetch --prune %s%s\n' "$DIM" "$name" "$RESET"
+    git fetch --prune "$name" >/dev/null 2>"$ERR_FILE" </dev/null && continue
+    said=$(git_said)
+    action "warning       git fetch could not update $name. Nothing here reads it, so the run goes on"
+    if [ -n "$said" ]; then
+      printf '%s\n' "$said" | while IFS= read -r line; do fine "              $line"; done
     fi
   done <<EOF
 $(git remote)
 EOF
-
-  if [ -n "$failed" ]; then
-    stop \
-      "git fetch failed on $failed, not on origin$phrase" \
-      ${said:+"git said:"} ${said:+"$said"} \
-      'origin answers, so origin is not what failed. This repository has a remote that' \
-      'does not resolve - a fork keeps its upstream here - and one failed remote is enough' \
-      'to fail the whole fetch. Fix that remote or remove it, then re-run:' \
-      '' \
-      '  git remote -v' \
-      '  git remote remove <name>'
-  fi
-
-  stop \
-    "git fetch --all --prune failed$phrase" \
-    ${fetch_said:+"git said:"} ${fetch_said:+"$fetch_said"} \
-    'origin answers, and so does every other remote here, so the connection is not what' \
-    'failed. Act on what git said, then re-run - the refs every check below reads are the' \
-    'ones this fetch could not update'
 }
 
 # --------------------------------------------------------------------------- context

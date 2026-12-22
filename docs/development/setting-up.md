@@ -123,7 +123,7 @@ Run all four. Every one should answer without error.
 - [ ] **git is installed.** `git --version`
 - [ ] **Your identity is set.** `git config --global --get user.email` returns your address.
 - [ ] **`gh` is authenticated.** `gh auth status` reports a logged-in account.
-- [ ] **The remote is reachable.** `git fetch --all --prune` from inside the clone succeeds.
+- [ ] **The remote is reachable.** `git fetch --prune origin` from inside the clone succeeds.
 
 That fourth one is [`starting-new-work.md`](starting-new-work.md) §1's second precondition. If it works, go there next.
 

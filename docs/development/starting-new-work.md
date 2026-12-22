@@ -11,7 +11,7 @@
 Four preconditions. If any fails, stop and resolve it before §2.
 
 - [ ] **Working tree is clean.** `git status --porcelain` returns nothing.
-- [ ] **Your view of the remote is current.** `git fetch --all --prune`. Everything below reads `origin/main`, which only `fetch` moves; a stale local `main` is fine, and `git status` will not tell you it is stale.
+- [ ] **Your view of the remote is current.** `git fetch --prune origin`. Everything below reads `origin/main`, which only `fetch` moves; a stale local `main` is fine, and `git status` will not tell you it is stale.
 - [ ] **`origin` is reachable.** If the fetch failed, everything below is unreliable.
 - [ ] **`gh auth status`** — optional here, required for [`finishing-work.md`](finishing-work.md). It enables check 4 in §2. If it is not installed, see [`setting-up.md`](setting-up.md) §3.3.
 
