@@ -1,0 +1,11 @@
+#!/bin/sh
+#
+# core.sshCommand for the clones the harness makes, so that origin has the GitHub URL the
+# scripts read while its objects sit in a bare repository on disk.
+#
+#   ssh-local <directory> <user@host> "git-upload-pack 'acme/widget.git'"
+root="$1"
+verb=${3%% *}
+path=${3#* }
+path=$(printf '%s' "$path" | tr -d "'")
+exec git "${verb#git-}" "$root/${path##*/}"

@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+#
+# A stand-in for gh, placed first on PATH by the test harness. It implements only what the
+# scripts under test call, and exits 64 on anything else, so that a new call is a failing
+# test rather than a silent success.
+#
+#   $FAKE_GH_STATE       the JSON state file: login, auth, host, origin, fail, prs, defaults
+#   $FAKE_GH_STATE.log   one JSON array of arguments per call, in order
+#
+# On Windows, tests/fakes/gh-shim.cs is compiled to gh.exe and hands its arguments over in
+# a file named by --argv-file, so both shells run this one implementation.
+#
+# Needs jq, and git 2.38 for the squash. gh carries its own jq; this one uses the system's.
+
+set -euo pipefail
+
+STATE="${FAKE_GH_STATE:?FAKE_GH_STATE is not set}"
+LOG="$STATE.log"
+
+if [ "${1:-}" = '--argv-file' ]; then
+  # Fixed count, one NUL-terminated argument each: bash 3.2 has no mapfile -d.
+  argv_file="$2"
+  set --
+  while IFS= read -r -d '' a; do set -- "$@" "$a"; done < "$argv_file"
+fi
+
+# jq writes CRLF on Windows, and gh does not.
+jqx() { jq "$@" | tr -d '\r'; }
+
+die() { printf '%s\n' "$1" >&2; exit "${2:-1}"; }
+
+[ $# -gt 0 ] && printf '%s\0' "$@" | jqx -Rsc 'split("\u0000")[:-1]' >> "$LOG"
+
+CMD="${1:-} ${2:-}"
+shift; [ $# -gt 0 ] && shift
+
+# .fail["pr view"] is a message, or {"message": ..., "after": "pr merge"} to fail only once
+# that other call has been made.
+fail_message=$(jqx -r --arg c "$CMD" '.fail[$c] // empty | if type == "object" then .message else . end' "$STATE")
+if [ -n "$fail_message" ]; then
+  after=$(jqx -r --arg c "$CMD" '.fail[$c] | if type == "object" then (.after // "") else "" end' "$STATE")
+  if [ -z "$after" ] || [ "$(jqx -s --arg a "$after" 'map(select((.[0:2] | join(" ")) == $a)) | length' "$LOG")" -gt 0 ]; then
+    die "$fail_message"
+  fi
+fi
+
+ORIGIN=$(jqx -r .origin "$STATE")
+LOGIN=$(jqx -r .login "$STATE")
+origin_git() { git --git-dir="$ORIGIN" "$@"; }
+
+update_state() {
+  jqx "$@" "$STATE" > "$STATE.new"
+  mv "$STATE.new" "$STATE"
+}
+
+# ------------------------------------------------------------------- arguments
+
+SELECTOR='' JSON='' JQ='' BASE='' HEAD='' TITLE='' BODY_FILE='' SUBJECT='' MATCH=''
+STATE_ARG='open' HOST='' DRAFT=false SQUASH=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --json)              JSON="$2"; shift ;;
+    --jq)                JQ="$2"; shift ;;
+    --base)              BASE="$2"; shift ;;
+    --head)              HEAD="$2"; shift ;;
+    --title)             TITLE="$2"; shift ;;
+    --subject)           SUBJECT="$2"; shift ;;
+    --body-file)         BODY_FILE="$2"; shift ;;
+    --match-head-commit) MATCH="$2"; shift ;;
+    --state)             STATE_ARG="$2"; shift ;;
+    --hostname)          HOST="$2"; shift ;;
+    --draft)             DRAFT=true ;;
+    --squash)            SQUASH=1 ;;
+    -*)                  die "fake gh: '$CMD' does not implement $1" 64 ;;
+    *)                   SELECTOR="$1" ;;
+  esac
+  shift
+done
+
+# ------------------------------------------------------------------- output
+
+# gh prints a null as an empty line, where jq -r prints the word.
+print_jq() {
+  if [ -n "$JQ" ]; then
+    jqx -r "($JQ
+      ) | if . == null then \"\" else . end"
+  else
+    jqx -c .
+  fi
+}
+
+# Only the fields --json named reach --jq, and an unknown one is refused, as gh does.
+FIELDS='["number","state","url","title","body","isDraft","author","baseRefName","headRefName","headRefOid","mergeable","mergeStateStatus","mergeCommit","statusCheckRollup"]'
+select_fields() {
+  local unknown
+  [ -n "$JSON" ] || die "fake gh: '$CMD' is only implemented with --json" 64
+  unknown=$(jqx -rn --arg j "$JSON" --argjson known "$FIELDS" '($j | split(",")) - $known | .[0] // empty')
+  [ -z "$unknown" ] || die "Unknown JSON field: \"$unknown\""
+  jqx -c --arg j "$JSON" '
+    def pick_fields: . as $o | reduce ($j | split(",")[]) as $k ({}; .[$k] = $o[$k]);
+    if type == "array" then map(pick_fields) else pick_fields end'
+}
+
+# The pull request $SELECTOR names, by number or by branch: the open one, else the newest.
+# An open pull request's head is whatever origin holds, as on GitHub.
+find_pr() {
+  local pr head oid
+  [ -n "$SELECTOR" ] || SELECTOR=$(git symbolic-ref -q --short HEAD)
+  pr=$(jqx -c --arg s "$SELECTOR" '
+    [.prs[] | select((.number | tostring) == $s or .headRefName == $s)]
+    | (map(select(.state == "OPEN")) | last) // last // empty' "$STATE")
+  [ -n "$pr" ] || return 1
+  if [ "$(jqx -r .state <<<"$pr")" = 'OPEN' ]; then
+    head=$(jqx -r .headRefName <<<"$pr")
+    if oid=$(origin_git rev-parse -q --verify "refs/heads/$head"); then
+      pr=$(jqx -c --arg o "$oid" '.headRefOid = $o' <<<"$pr")
+    fi
+  fi
+  printf '%s\n' "$pr"
+}
+
+need_pr() {
+  PR=$(find_pr) || die "no pull requests found for branch \"$SELECTOR\""
+  NUMBER=$(jqx -r .number <<<"$PR")
+}
+
+# ------------------------------------------------------------------- commands
+
+case "$CMD" in
+  'auth status')
+    [ "$(jqx -r .auth "$STATE")" = 'true' ] || die 'You are not logged into any GitHub hosts. To log in, run: gh auth login'
+    if [ -n "$HOST" ] && [ "$HOST" != "$(jqx -r .host "$STATE")" ]; then
+      die "You are not logged into any accounts on $HOST"
+    fi
+    echo "Logged in to $(jqx -r .host "$STATE") account $LOGIN"
+    ;;
+
+  'api user')
+    jq -n --arg l "$LOGIN" '{login: $l}' | print_jq
+    ;;
+
+  'pr view')
+    need_pr
+    select_fields <<<"$PR" | print_jq
+    ;;
+
+  'pr list')
+    jqx -c --arg s "$STATE_ARG" --arg h "$HEAD" '
+      [.prs[] | select(($s == "all" or (.state | ascii_downcase) == $s) and ($h == "" or .headRefName == $h))]' \
+      "$STATE" | select_fields | print_jq
+    ;;
+
+  'pr create')
+    [ -n "$HEAD" ] || HEAD=$(git symbolic-ref -q --short HEAD)
+    [ -n "$BASE" ] && [ -n "$TITLE" ] && [ -f "$BODY_FILE" ] || die 'must provide --base, --title and --body-file' 1
+    oid=$(origin_git rev-parse -q --verify "refs/heads/$HEAD") || die "pull request create failed: Head ref must be a branch ($HEAD)"
+    origin_git rev-parse -q --verify "refs/heads/$BASE" >/dev/null || die "pull request create failed: Base ref must be a branch ($BASE)"
+    SELECTOR="$HEAD"
+    if PR=$(find_pr) && [ "$(jqx -r .state <<<"$PR")" = 'OPEN' ]; then
+      die "a pull request for branch \"$HEAD\" into branch \"$BASE\" already exists"
+    fi
+    update_state --arg h "$HEAD" --arg b "$BASE" --arg t "$TITLE" --rawfile body "$BODY_FILE" \
+      --arg oid "$oid" --argjson draft "$DRAFT" '
+      ((.prs | map(.number) | max // 0) + 1) as $n
+      | .prs += [{number: $n, state: "OPEN", url: "https://github.com/acme/widget/pull/\($n)",
+          title: $t, body: $body, isDraft: $draft, author: {login: .login},
+          baseRefName: $b, headRefName: $h, headRefOid: $oid, mergeCommit: null,
+          mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", statusCheckRollup: []} + .defaults]'
+    jqx -r '.prs[-1].url' "$STATE"
+    ;;
+
+  'pr edit')
+    need_pr
+    [ -f "$BODY_FILE" ] || die 'fake gh: pr edit is only implemented with --body-file' 64
+    update_state --argjson n "$NUMBER" --rawfile body "$BODY_FILE" \
+      '(.prs[] | select(.number == $n) | .body) = $body'
+    jqx -r .url <<<"$PR"
+    ;;
+
+  'pr ready')
+    need_pr
+    update_state --argjson n "$NUMBER" '(.prs[] | select(.number == $n) | .isDraft) = false'
+    ;;
+
+  'pr merge')
+    need_pr
+    [ "$SQUASH" -eq 1 ] || die 'fake gh: pr merge is only implemented with --squash' 64
+    [ "$(jqx -r .state <<<"$PR")" = 'OPEN' ] || die "Pull request #$NUMBER is not open"
+    [ "$(jqx -r .isDraft <<<"$PR")" = 'false' ] || die "Pull request #$NUMBER is still a draft"
+    [ "$(jqx -r .mergeStateStatus <<<"$PR")" != 'BLOCKED' ] || die "Pull request #$NUMBER is not mergeable: the base branch policy prohibits the merge."
+    head=$(jqx -r .headRefOid <<<"$PR")
+    [ -z "$MATCH" ] || [ "$MATCH" = "$head" ] || die 'Head branch was modified. Review and try the merge again.'
+    base_ref="refs/heads/$(jqx -r .baseRefName <<<"$PR")"
+    base=$(origin_git rev-parse "$base_ref")
+    # The tree of a real three-way merge: the branch's own tree would revert whatever the
+    # base gained since the branch was cut.
+    tree=$(origin_git merge-tree --write-tree "$base" "$head") || die "Pull request #$NUMBER is not mergeable: the merge commit cannot be cleanly created."
+    who=$(jqx -r .author.login <<<"$PR")
+    squash=$(
+      { printf '%s\n\n' "${SUBJECT:-$(jqx -r .title <<<"$PR") (#$NUMBER)}"
+        [ -z "$BODY_FILE" ] || cat "$BODY_FILE"; } \
+        | GIT_AUTHOR_NAME="$who" GIT_AUTHOR_EMAIL="$who@users.noreply.github.com" \
+          GIT_COMMITTER_NAME='GitHub' GIT_COMMITTER_EMAIL='noreply@github.com' \
+          git --git-dir="$ORIGIN" commit-tree "$tree" -p "$base"
+    )
+    origin_git update-ref "$base_ref" "$squash" "$base"
+    update_state --argjson n "$NUMBER" --arg s "$squash" --arg h "$head" '
+      (.prs[] | select(.number == $n)) |= (.state = "MERGED" | .mergeCommit = {oid: $s} | .headRefOid = $h)'
+    if [ "$(jqx -r '.autoDelete // false' "$STATE")" = 'true' ]; then
+      origin_git update-ref -d "refs/heads/$(jqx -r .headRefName <<<"$PR")"
+    fi
+    ;;
+
+  *)
+    die "fake gh: '$CMD' is not implemented - see tests/fakes/gh" 64
+    ;;
+esac
