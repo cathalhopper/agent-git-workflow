@@ -173,14 +173,27 @@ $ErrorActionPreference = 'Stop'
 
 # --------------------------------------------------------------------------- arguments
 
+# What ends a run without finishing it - a stop, a "not yet", a usage error - goes to
+# stderr, as it does in the bash twin, so that a caller can tell it from the report.
+# Written to the console stream directly: Write-Error would wrap every line in an error
+# record's own text, and Write-Host has no way to reach stderr.
+function Write-Err {
+    param([string]$Text = '', [string]$ForegroundColor = '')
+    if ($ForegroundColor -and -not [Console]::IsErrorRedirected) {
+        [Console]::ForegroundColor = $ForegroundColor
+        try { [Console]::Error.WriteLine($Text) } finally { [Console]::ResetColor() }
+    }
+    else { [Console]::Error.WriteLine($Text) }
+}
+
 $stages = @()
 if ($Pr)      { $stages += 'pr' }
 if ($Merge)   { $stages += 'merge' }
 if ($Cleanup) { $stages += 'cleanup' }
 
 if ($stages.Count -gt 1) {
-    Write-Host 'two stage flags given: only one of -Pr, -Merge, -Cleanup per run' -ForegroundColor Red
-    Write-Host 'each stage does one thing, so that what a run will do is knowable before it runs'
+    Write-Err 'two stage flags given: only one of -Pr, -Merge, -Cleanup per run' -ForegroundColor Red
+    Write-Err 'each stage does one thing, so that what a run will do is knowable before it runs'
     exit 2
 }
 
@@ -237,33 +250,33 @@ function Test-Declared {
 # run already changed: a stop after a push that says nothing changed would be believed.
 function Stop-Now {
     param([string]$Reason, [string[]]$Detail = @())
-    Write-Host ''
-    Write-Host ("Stop: {0}" -f $Reason) -ForegroundColor Red
+    Write-Err ''
+    Write-Err ("Stop: {0}" -f $Reason) -ForegroundColor Red
     foreach ($d in $Detail) {
-        foreach ($line in ($d -split "`n")) { Write-Host ("       {0}" -f $line) }
+        foreach ($line in ($d -split "`n")) { Write-Err ("       {0}" -f $line) }
     }
-    Write-Host ''
+    Write-Err ''
     if ($script:Ran.Count -eq 0) {
-        Write-Host 'Nothing was changed.' -ForegroundColor DarkGray
+        Write-Err 'Nothing was changed.' -ForegroundColor DarkGray
     }
     else {
-        Write-Host 'Already done in this run, and not undone:' -ForegroundColor Yellow
-        foreach ($r in $script:Ran) { Write-Host ("  {0}" -f $r) }
+        Write-Err 'Already done in this run, and not undone:' -ForegroundColor Yellow
+        foreach ($r in $script:Ran) { Write-Err ("  {0}" -f $r) }
     }
-    Write-Host ("See docs/development/finishing-work.md section {0}" -f $script:CurSection) -ForegroundColor DarkGray
-    Write-Host ''
+    Write-Err ("See docs/development/finishing-work.md section {0}" -f $script:CurSection) -ForegroundColor DarkGray
+    Write-Err ''
     exit 1
 }
 
 # Not yet, rather than no. Exit 3 so a caller can tell "wait" from "stop".
 function Stop-RetryLater {
     param([string]$Reason, [string[]]$Detail = @())
-    Write-Host ''
-    Write-Host ("Not yet: {0}" -f $Reason) -ForegroundColor Yellow
+    Write-Err ''
+    Write-Err ("Not yet: {0}" -f $Reason) -ForegroundColor Yellow
     foreach ($d in $Detail) {
-        foreach ($line in ($d -split "`n")) { Write-Host ("         {0}" -f $line) }
+        foreach ($line in ($d -split "`n")) { Write-Err ("         {0}" -f $line) }
     }
-    Write-Host ''
+    Write-Err ''
     exit 3
 }
 
@@ -569,7 +582,7 @@ function Test-RemoteRef {
 function Resolve-Base {
     if ($Base) {
         if (-not (Test-SafeRef $Base)) {
-            Write-Host "-Base is not a valid branch name: $Base" -ForegroundColor Red
+            Write-Err "-Base is not a valid branch name: $Base" -ForegroundColor Red
             exit 2
         }
         if (-not (Test-RemoteRef $Base)) {
@@ -582,7 +595,7 @@ function Resolve-Base {
 
     if ($script:DefaultBase) {
         if (-not (Test-SafeRef $script:DefaultBase)) {
-            Write-Host "workflow.conf: DEFAULT_BASE is not a valid branch name: $($script:DefaultBase)" -ForegroundColor Red
+            Write-Err "workflow.conf: DEFAULT_BASE is not a valid branch name: $($script:DefaultBase)" -ForegroundColor Red
             exit 2
         }
         $default = $script:DefaultBase
@@ -618,7 +631,7 @@ function Resolve-Base {
     $candidates = @()
     foreach ($alt in (Get-ConfigItems $script:AltBases)) {
         if (-not (Test-SafeRef $alt)) {
-            Write-Host "workflow.conf: ALT_BASES holds an invalid branch name: $alt" -ForegroundColor Red
+            Write-Err "workflow.conf: ALT_BASES holds an invalid branch name: $alt" -ForegroundColor Red
             exit 2
         }
         if (-not (Test-RemoteRef $alt)) { continue }
@@ -787,7 +800,7 @@ function Import-WorkflowConfig {
         if ($line -eq '' -or $line.StartsWith('#')) { continue }
         $eq = $line.IndexOf('=')
         if ($eq -lt 1) {
-            Write-Host "workflow.conf: not a KEY=value line: $line" -ForegroundColor Red
+            Write-Err "workflow.conf: not a KEY=value line: $line" -ForegroundColor Red
             exit 2
         }
         $key   = $line.Substring(0, $eq)
@@ -805,26 +818,26 @@ function Import-WorkflowConfig {
             'SCAFFOLDING_PATTERN'   { $script:ScaffoldingPattern = $value }
             'LARGE_DIFF_LINES'      { if ($value) { $script:LargeDiffLines = $value } }
             default {
-                Write-Host "workflow.conf: unknown key '$key'" -ForegroundColor Red
+                Write-Err "workflow.conf: unknown key '$key'" -ForegroundColor Red
                 exit 2
             }
         }
     }
 
     if ("$($script:LargeDiffLines)" -notmatch '^[0-9]+$') {
-        Write-Host 'workflow.conf: LARGE_DIFF_LINES must be a whole number' -ForegroundColor Red
+        Write-Err 'workflow.conf: LARGE_DIFF_LINES must be a whole number' -ForegroundColor Red
         exit 2
     }
     $script:LargeDiffLines = [int]$script:LargeDiffLines
 
     foreach ($pair in (Get-ConfigItems $script:BaseByPrefix)) {
         if ($pair -notmatch '^[^:]+:[^:]+$') {
-            Write-Host "workflow.conf: BASE_BY_PREFIX entries are prefix:base, not '$pair'" -ForegroundColor Red
+            Write-Err "workflow.conf: BASE_BY_PREFIX entries are prefix:base, not '$pair'" -ForegroundColor Red
             exit 2
         }
         $parts = $pair -split ':'
         if (-not (Test-SafeRef $parts[0]) -or -not (Test-SafeRef $parts[1])) {
-            Write-Host "workflow.conf: BASE_BY_PREFIX holds an invalid branch name: $pair" -ForegroundColor Red
+            Write-Err "workflow.conf: BASE_BY_PREFIX holds an invalid branch name: $pair" -ForegroundColor Red
             exit 2
         }
     }
@@ -849,14 +862,14 @@ function Test-Declarations {
     if ($script:Declared.Count -eq 0) { return }
     foreach ($item in $script:Declared) {
         if ($script:DeclaredAsked -contains $item) { continue }
-        Write-Host "-Declare names something no scan asked for: $item" -ForegroundColor Red
-        Write-Host 'it can only declare what a scan stopped on this run, so that it cannot be used'
-        Write-Host 'to pre-authorise anything.'
+        Write-Err "-Declare names something no scan asked for: $item" -ForegroundColor Red
+        Write-Err 'it can only declare what a scan stopped on this run, so that it cannot be used'
+        Write-Err 'to pre-authorise anything.'
         if ($script:DeclaredAsked.Count -gt 0) {
-            Write-Host 'Asked for this run:'
-            foreach ($a in $script:DeclaredAsked) { Write-Host "  $a" }
+            Write-Err 'Asked for this run:'
+            foreach ($a in $script:DeclaredAsked) { Write-Err "  $a" }
         } else {
-            Write-Host 'Nothing asked for a declaration this run.'
+            Write-Err 'Nothing asked for a declaration this run.'
         }
         exit 2
     }
@@ -1368,10 +1381,10 @@ function Test-Acknowledgements {
             $item = $item.Trim()
             if (-not $item) { continue }
             if ($script:Flagged -notcontains $item) {
-                Write-Host "-Acknowledge names a path this run did not flag: $item" -ForegroundColor Red
-                Write-Host 'it can only acknowledge findings that actually appeared, so that it cannot be'
-                Write-Host 'used to pre-authorise anything. Flagged this run:'
-                foreach ($f in $script:Flagged) { Write-Host "  $f" }
+                Write-Err "-Acknowledge names a path this run did not flag: $item" -ForegroundColor Red
+                Write-Err 'it can only acknowledge findings that actually appeared, so that it cannot be'
+                Write-Err 'used to pre-authorise anything. Flagged this run:'
+                foreach ($f in $script:Flagged) { Write-Err "  $f" }
                 exit 2
             }
             $script:Acknowledged += $item
@@ -1429,15 +1442,15 @@ function Update-FromBase {
     $conflicted = @(git diff --name-only --diff-filter=U | Where-Object { $_ })
 
     if ($conflicted.Count -gt 0) {
-        Write-Host ''
-        Write-Host 'Conflicts:' -ForegroundColor Red
+        Write-Err ''
+        Write-Err 'Conflicts:' -ForegroundColor Red
         foreach ($path in $conflicted) {
             if (Test-BinaryAttr $path) {
-                Write-Host ("  {0,-50} binary - these do not merge, one side wins" -f $path)
+                Write-Err ("  {0,-50} binary - these do not merge, one side wins" -f $path)
             } else {
                 $who = (git log -1 --format=%an "origin/$($script:BaseName)" -- $path) | Select-Object -First 1
                 if (-not $who) { $who = 'unknown' }
-                Write-Host ("  {0,-50} other side last written by {1}" -f $path, $who)
+                Write-Err ("  {0,-50} other side last written by {1}" -f $path, $who)
             }
         }
     }
@@ -1504,7 +1517,7 @@ function Get-PrType {
 function Build-PrTitle {
     if ($Title) {
         if (-not (Test-SafeTitle $Title)) {
-            Write-Host '-Title must not contain a double quote or a newline' -ForegroundColor Red
+            Write-Err '-Title must not contain a double quote or a newline' -ForegroundColor Red
             exit 2
         }
         $script:PrTitle = $Title
@@ -2296,7 +2309,7 @@ try {
         if ($Branch) { $script:BranchName = $Branch }
         if (-not $script:BranchName) { Stop-Now '-Cleanup needs a branch: pass -Branch <name>' }
         if (-not (Test-SafeRef $script:BranchName)) {
-            Write-Host "not a valid branch name: $($script:BranchName)" -ForegroundColor Red
+            Write-Err "not a valid branch name: $($script:BranchName)" -ForegroundColor Red
             exit 2
         }
         $script:CurSection = 6
@@ -2324,7 +2337,7 @@ try {
                 'If you know the squashed commit, name it:  -Sha <commit>'))
         }
         if (-not (Test-SafeRef $landed)) {
-            Write-Host "not a valid commit: $landed" -ForegroundColor Red
+            Write-Err "not a valid commit: $landed" -ForegroundColor Red
             exit 2
         }
 
@@ -2383,19 +2396,19 @@ try {
 
     # -Pr
     if (-not $Testing) {
-        Write-Host ''
-        Write-Host '-Pr needs -Testing "<what you ran>"' -ForegroundColor Red
-        Write-Host ''
-        Write-Host 'The Testing line of the pull request body says what was actually run, not what'
-        Write-Host 'anyone believes. This script cannot know it and will not invent it.'
-        Write-Host ''
+        Write-Err ''
+        Write-Err '-Pr needs -Testing "<what you ran>"' -ForegroundColor Red
+        Write-Err ''
+        Write-Err 'The Testing line of the pull request body says what was actually run, not what'
+        Write-Err 'anyone believes. This script cannot know it and will not invent it.'
+        Write-Err ''
         if ($script:HasBuild.Count -eq 0 -and -not $script:HasCi) {
-            Write-Host 'There is no build system in this repository yet, so something like:'
-            Write-Host '  -Testing "no build system in the repository; nothing to run"'
-            Write-Host ''
+            Write-Err 'There is no build system in this repository yet, so something like:'
+            Write-Err '  -Testing "no build system in the repository; nothing to run"'
+            Write-Err ''
         } else {
-            Write-Host "The local check command is: $($script:CheckCommand)"
-            Write-Host ''
+            Write-Err "The local check command is: $($script:CheckCommand)"
+            Write-Err ''
         }
         exit 2
     }

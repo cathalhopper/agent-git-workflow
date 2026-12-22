@@ -232,7 +232,7 @@ retry_later() {
   printf '\n%sNot yet: %s%s\n' "$YELLOW" "$1" "$RESET" >&2
   shift
   while [ $# -gt 0 ]; do printf '%s\n' "$1" | sed 's/^/         /' >&2; shift; done
-  printf '\n'
+  printf '\n' >&2
   exit 3
 }
 
