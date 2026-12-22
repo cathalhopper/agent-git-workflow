@@ -1789,7 +1789,7 @@ function Merge-PullRequest {
     $mergeable       = $f[6]
     $mergeState      = $f[7]
     $script:PrUrl    = $f[8]
-    $script:PrTitle  = $f[9]
+    $script:PrTitle  = if ($f.Count -gt 9) { $f[9] } else { '' }
 
     if ($state -ne 'OPEN') {
         Stop-Now "pull request #$($script:PrNumber) is $state, not OPEN" @($script:PrUrl)
@@ -1836,6 +1836,14 @@ function Merge-PullRequest {
         Stop-Now "GitHub reports the merge state as $mergeState" @(
             $script:PrUrl,
             'something on the pull request is not satisfied. Look at it before merging')
+    }
+
+    # The title is GitHub's to hold and anyone's to edit, so it is checked here as -Title is
+    # at section 4, before it becomes the squash subject.
+    if (-not (Test-SafeTitle $script:PrTitle)) {
+        Stop-Now "the title of pull request #$($script:PrNumber) cannot be used as the squash subject" @(
+            'it is empty, or contains a double quote or a newline. Change it, then re-run:',
+            "  gh pr edit $($script:PrNumber) --title `"<type>: <outcome>`"")
     }
 
     Write-Fine ("pull request  #{0}  {1}" -f $script:PrNumber, $script:PrTitle)

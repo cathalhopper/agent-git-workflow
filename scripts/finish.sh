@@ -1831,6 +1831,13 @@ EOF
         'something on the pull request is not satisfied. Look at it before merging' ;;
   esac
 
+  # The title is GitHub's to hold and anyone's to edit, so it is checked here as --title is
+  # at section 4, before it becomes the squash subject.
+  safe_title "$PR_TITLE" || stop \
+    "the title of pull request #$PR_NUMBER cannot be used as the squash subject" \
+    'it is empty, or contains a double quote or a newline. Change it, then re-run:' \
+    "  gh pr edit $PR_NUMBER --title \"<type>: <outcome>\""
+
   fine "pull request  #$PR_NUMBER  $PR_TITLE"
   fine "head          $headoid"
   resolve_check_state
