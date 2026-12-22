@@ -121,8 +121,9 @@
     "unintended, proceed anyway".
 
 .PARAMETER Acknowledge
-    Comma-separated paths, which may only name files this run actually flagged. What you
-    acknowledge is written into the pull request body where a reviewer sees it.
+    Comma-separated paths, which may only name files this run actually flagged, and
+    secret:<path>:<line> for an added line it flagged. What you acknowledge is written into
+    the pull request body where a reviewer sees it.
 
 .PARAMETER Branch
     The branch to clean up, when -Cleanup runs from somewhere else.
@@ -1345,42 +1346,65 @@ function Invoke-ScaffoldingScan {
     }
 }
 
+# True when $Content, a line of $Path, assigns a literal credential to a name holding
+# secret, token, password or api_key: a quoted value of 16 characters or more with a letter
+# and a digit among them. The files whose syntax leaves a value unquoted are the only ones
+# where an unquoted value counts; anywhere else it is an identifier or a call.
+#
+# Every assignment on a line is tried, and the value alone is tested.
+function Test-LiteralSecret {
+    param([string]$Path, [string]$Content)
+    $name  = '(?:secret|token|passwd|password|api[_-]?key)[A-Za-z0-9_]*["'']?[ \t\r\f\v]*[:=][ \t\r\f\v]*'
+    $value = '(?=[A-Za-z0-9_+/=.-]*[0-9])(?=[0-9_+/=.-]*[A-Za-z])[A-Za-z0-9_+/=.-]{16,}'
+    if ([regex]::IsMatch($Content, ($name + '["'']' + $value + '["'']'), 'IgnoreCase, CultureInvariant')) { return $true }
+    if (-not [regex]::IsMatch($Path, '(^|/)\.env[^/]*$|\.(ini|properties|cfg)$', 'IgnoreCase, CultureInvariant')) { return $false }
+    return [regex]::IsMatch($Content, ($name + $value), 'IgnoreCase, CultureInvariant')
+}
+
+# The matched text is never printed, by the finding or by the stop. A script that echoes a
+# credential into a terminal log, a CI log or an agent transcript has made the problem worse.
 function Invoke-SecretScan {
-    # Deliberately conservative: over-reporting a secret is safe, missing one is not.
-    #
-    # Two patterns, because only one of them can be narrowed. A vendor prefix is
-    # unambiguous: a line carrying one is a hit whatever else the line says.
+    # A vendor prefix with enough of a token after it, or a private key header, is
+    # unambiguous: the line is a stop whatever else it says, and no flag clears it. The
+    # trailing length is what keeps npm_config_registry, or a prefix named in prose, out.
     $vendor = 'ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|gh[ousr]_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-|AIza[0-9A-Za-z_-]{35}'
+    $key    = 'sk-(ant|proj)-[A-Za-z0-9_-]{32,}|[sr]k_live_[A-Za-z0-9]{24,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|xoxe-[A-Za-z0-9-]{20,}'
+    $vendor = "$vendor|(^|[^A-Za-z0-9])($key)"
 
-    # The generic pattern claims that a value is a literal credential. Its alphabet holds no
-    # $, {, ( or <, so ${VAR}, getenv(...), os.environ[...] and <PLACEHOLDER> cannot match.
-    $generic = '(secret|token|passwd|password|api[_-]?key)\s*[:=]\s*["'']?[A-Za-z0-9_+/=.-]{12,}'
+    # A literal is a claim about a value, and one that can be wrong: a fixture, a public
+    # identifier. It is a finding -Acknowledge clears, by path and line.
+    $hits     = @()
+    $literals = @()
+    foreach ($added in @(Get-AddedLines)) {
+        # Both patterns are ASCII. Case-insensitive .NET matching otherwise takes the Kelvin
+        # sign for a k, which grep and awk in the paired script do not.
+        $content = $added.Content -creplace '[^\x00-\x7F]', '?'
+        $where   = "$($added.Path):$($added.Line)"
+        if ([regex]::IsMatch($content, $vendor, 'IgnoreCase, CultureInvariant')) { $hits += $where }
+        elseif (Test-LiteralSecret $added.Path $content) { $literals += $where }
+    }
 
-    # Each entry is a claim about a value that names a credential rather than carrying one:
-    # an environment accessor reads it where the program runs and holds nothing itself. This
-    # narrows the generic pattern alone, so it can never hide a vendor prefix. Do not widen
-    # it to clear a stop - a stop clearable only by asserting something false teaches people
-    # to assert it.
-    $reference = 'os\.environ|os\.getenv|process\.env|import\.meta\.env|deno\.env|system\.getenv|getenv|env\.fetch'
+    if ($literals.Count -gt 0) {
+        Add-Finding 'possible secret' "$($literals.Count) added line(s) assign what reads as a literal credential, text not shown:"
+        foreach ($h in $literals) {
+            Write-Plain "  secret:$h"
+            Add-Flagged "secret:$h"
+        }
+    }
 
-    $hits = @(Get-AddedLines | Where-Object {
-                  ($_.Content -imatch $vendor) -or
-                  (($_.Content -imatch $generic) -and ($_.Content -inotmatch $reference))
-              } | ForEach-Object { "$($_.Path):$($_.Line)" } | Select-Object -Unique)
     if ($hits.Count -gt 0) {
-        # The matched text is never printed. A script that echoes a credential into a
-        # terminal log, a CI log or an agent transcript has made the problem worse.
         Stop-Now 'an added line looks like a credential' @(
             'the matched text is deliberately not shown - printing it would spread it further.',
             'Look at these lines yourself:',
             '',
             (($hits | Select-Object -First 20 | ForEach-Object { "  $_" }) -join "`n"),
             '',
-            'If it is a false positive, the fix is to change the line so it does not read as a',
-            'secret. There is no flag to wave this through, and that is deliberate')
+            'Remove the credential, and rotate it if it was ever pushed: a pushed credential is',
+            'spent, whatever happens to the branch. A commit that removes it leaves it in the',
+            "branch's history, and this workflow never force-pushes, so ask the user how to get it",
+            'out of there. No flag clears this stop')
     }
 }
-
 
 function Test-BuildSystem {
     $script:HasBuild = @()
@@ -1488,7 +1512,7 @@ function Invoke-FinishedChecks {
     }
 }
 
-# The acknowledgement gate. Not an override: it can only name paths this run flagged, it
+# The acknowledgement gate. Not an override: it can only name what this run flagged, it
 # has to be re-supplied every run because the flagged set is recomputed from the actual
 # diff, and what was acknowledged is written into the pull request body where a human
 # reviewer sees it. Scaffolding findings deliberately do not gate - gating on them would
@@ -1496,8 +1520,6 @@ function Invoke-FinishedChecks {
 $script:Acknowledged = @()
 
 function Test-Acknowledgements {
-    if ($script:Flagged.Count -eq 0) { return }
-
     if ($Acknowledge) {
         foreach ($item in ($Acknowledge -split ',')) {
             $item = $item.Trim()
@@ -1505,8 +1527,11 @@ function Test-Acknowledgements {
             if ($script:Flagged -cnotcontains $item) {
                 Write-Err "-Acknowledge names a path this run did not flag: $item" -ForegroundColor Red
                 Write-Err 'it can only acknowledge findings that actually appeared, so that it cannot be'
-                Write-Err 'used to pre-authorise anything. Flagged this run:'
-                foreach ($f in $script:Flagged) { Write-Err "  $f" }
+                if ($script:Flagged.Count -gt 0) {
+                    Write-Err 'used to pre-authorise anything. Flagged this run:'
+                    foreach ($f in $script:Flagged) { Write-Err "  $f" }
+                }
+                else { Write-Err 'used to pre-authorise anything. Nothing was flagged this run.' }
                 exit 2
             }
             $script:Acknowledged += $item
