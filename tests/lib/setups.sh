@@ -232,7 +232,14 @@ setup_pr_draft()       { pr_set '.isDraft = true'; }
 setup_pr_theirs()      { pr_set '.author.login = "bob"'; }
 setup_pr_wrong_base()  { pr_set '.baseRefName = "release"'; }
 setup_pr_blocked()     { pr_set '.mergeStateStatus = "BLOCKED"'; }
+# A ruleset wants an approval: nobody has reviewed, a reviewer asked for changes, or one
+# approved and something else is outstanding.
+setup_pr_review_required()   { pr_set '.mergeStateStatus = "BLOCKED" | .reviewDecision = "REVIEW_REQUIRED"'; }
+setup_pr_changes_requested() { pr_set '.mergeStateStatus = "BLOCKED" | .reviewDecision = "CHANGES_REQUESTED"'; }
+setup_pr_approved_blocked()  { pr_set '.mergeStateStatus = "BLOCKED" | .reviewDecision = "APPROVED"'; }
+setup_pr_approved()    { pr_set '.reviewDecision = "APPROVED"'; }
 setup_pr_behind()      { pr_set '.mergeStateStatus = "BEHIND"'; }
+setup_pr_dirty()       { pr_set '.mergeStateStatus = "DIRTY"'; }
 setup_pr_conflicting() { pr_set '.mergeable = "CONFLICTING"'; }
 setup_pr_quoted_title() { pr_set '.title = "feat: a \"token\" bucket"'; }
 setup_pr_closed()      { pr_set '.state = "CLOSED"'; }
@@ -248,6 +255,15 @@ setup_landed() {
 
 # Any commit that was on main before the branch was cut.
 setup_old_commit() { set_var OLD "$(origin_git rev-list --max-parents=0 main)"; }
+
+# gh pr merge exits 0 and the pull request is only queued, or ends up closed.
+setup_merge_queue()  { gh_state '.mergeLeaves = "OPEN"'; }
+setup_merge_closes() { gh_state '.mergeLeaves = "CLOSED"'; }
+# The queue gets to it, and squashes it as setup_landed does.
+setup_queue_lands()  { gh_state 'del(.mergeLeaves)'; setup_landed; }
+
+# GitHub answers that it merged, with no merge commit.
+setup_merge_commit_absent() { gh_state '.mergeLeaves = "MERGED"'; }
 
 setup_auto_delete() { gh_state '.autoDelete = true'; }
 

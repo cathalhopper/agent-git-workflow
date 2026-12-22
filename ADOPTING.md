@@ -4,6 +4,8 @@ After reading this you can install the workflow into your own repository, fit it
 
 Every step is something you do once. Nothing here edits the shipped scripts or procedures: your project's shape goes into one settings file and, optionally, one hook script per shell.
 
+To take the rules without the scripts, paste [`LITE.md`](LITE.md) into your `AGENTS.md` and replace `main` with your base branch. Nothing below applies.
+
 ## 0. Ask before copying anything
 
 An agent adopting this runs from the root of the adopting repository, never from a clone of this one, and reads this clone only as the source it copies from.
@@ -86,6 +88,8 @@ Every key has a default, so start with the ones that are wrong for you.
 | `GOVERNING_PATHS` | A file changes the rules for everyone, such as a pinned toolchain file. Narrow `scripts/*` to the shipped scripts if the project keeps others there |
 | `SCAFFOLDING_PATTERN` | Your language has a debug leftover the built-in pattern misses, such as `print\(` in Python or `fmt\.Println` in Go. The comment above the key says which expressions both shells accept |
 | `LARGE_DIFF_LINES` | 2000 changed lines is the wrong threshold for a finding |
+
+Leave `WORKFLOW_VERSION` as it is. It records which version you copied, and [upgrading](#upgrading) moves it.
 
 With `DEFAULT_BASE=develop`, the adoption lands on `develop`, and `scripts/finish.*` reaches `main` only with the next release. A `hotfix/` branch cut from `main` before that has no scripts: release first.
 
@@ -194,6 +198,21 @@ Without CI, nothing enforces the check command: `scripts/finish.*` quotes it and
 
 - **A new repository with no other contributors:** commit it straight to the base branch, then rehearse per §8.
 - **Otherwise:** land it the way it tells everyone else to. Claim a `chore/` branch per `starting-new-work.md`, commit the adoption on it, and finish it with `scripts/finish.*`. The diff adds governing paths, so the bare run lists them for `--acknowledge`.
+
+## Upgrading
+
+In a clone of this repository, run `git diff v0.1.0 v0.2.0 -- scripts docs templates > ../upgrade.patch`, with your own `WORKFLOW_VERSION` first and the version you want second. Read [`CHANGELOG.md`](CHANGELOG.md) between the two.
+
+Then, on a claimed `chore/` branch in your repository:
+
+```bash
+git apply --reject --include='scripts/*' --include='docs/development/*' <path-to>/upgrade.patch
+```
+
+- **It changes the files it can and exits 1 if any part did not fit.** That part is in a `.rej` file beside its target, and is a place where you changed the same lines. Apply it by hand, then delete the `.rej` file.
+- **Take `scripts/` whole.** `scripts/finish.*` refuses a key in `workflow.conf` that it does not know, so a new `workflow.conf` beside old scripts stops every run with exit 2.
+- **Changes under `templates/` are not applied**, because yours is the `AGENTS.md` you wrote from it. Read them in the patch and carry over what you want.
+- **Rehearse per §8**, then land it like any other branch.
 
 ## Keeping it in step
 

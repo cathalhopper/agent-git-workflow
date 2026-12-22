@@ -198,6 +198,25 @@ Notes:    Bucket size left as a named constant - tuning is a follow-up, not this
 
 **Draft PRs.** Use `--draft` for work you want visible but not landable. A draft tells the next person's [`starting-new-work.md`](starting-new-work.md) §2 check 4 that the work exists *and* that it is not finished. A `--pr` run without `--draft` marks your own draft ready with `gh pr ready`, after it pushes and refreshes the body. `scripts/claim.* --draft-pr` opens such a draft with the claim.
 
+### Wait for checks and review
+
+Between `--pr` and `--merge` the pull request is with its checks and its reviewers.
+
+1. **Read the state.**
+
+   ```bash
+   gh pr checks
+   gh pr view --json reviewDecision,mergeStateStatus
+   ```
+
+2. **Where a review is required, ask for it and wait.** `REVIEW_REQUIRED` means nobody has approved the pull request, and `CHANGES_REQUESTED` that a reviewer wants something different.
+3. **Make the changes a reviewer asks for on the branch**, commit them, and run `--pr` again. It pushes them and refreshes the body. Then ask the reviewer to look again: a push can dismiss an approval.
+4. **Go to §5 once the checks pass and the review it needs is in.** While a check is running `--merge` exits 3, required check or not: run it again later.
+
+GitHub decides whether a review is required, from the branch protection or ruleset on the base. Where it blocks the merge, `--merge` reads the checks first, and with none running or failing it stops and names the missing review. Where it does not, `--merge` goes ahead without one, and does not read a `CHANGES_REQUESTED`: the user decides whether to wait.
+
+Never approve a pull request to get your own work past this step, and never merge with `gh pr merge --admin`.
+
 ---
 
 ## 5. Merge it
@@ -211,6 +230,8 @@ Where branch protection is unavailable, enforcement is script-side: `scripts/fin
 
 **Squash, always.** Every commit on your branch becomes one commit on `main`; `main` reads as one entry per piece of work, and stays linear.
 
+**A `gh pr merge` that succeeds is not proof of a merge.** Where the base has a merge queue, or auto-merge is on, it only hands the pull request over. `scripts/finish.*` reads the state back: where the pull request is still open it says so, deletes nothing and exits 3, and `--cleanup` finishes the job once it lands.
+
 Set the squash commit message deliberately: title `<type>: <outcome>` matching the PR, body carrying the `Scope` line. Left alone, `gh` concatenates every commit message on the branch, claim commit included.
 
 ### What can go wrong here
@@ -219,6 +240,7 @@ Set the squash commit message deliberately: title `<type>: <outcome>` matching t
 |---|---|
 | GitHub reports the PR has conflicts | Back to §3. **Do not** resolve conflicts in the GitHub web editor |
 | A check is failing | Fix it on the branch and push. Never merge red |
+| A required review is missing, or a reviewer asked for changes | Back to §4 *Wait for checks and review* |
 | The PR is not yours | **Stop.** Never merge or close a PR you did not open |
 | It is urgent and pushing straight to `main` would be faster | **Stop.** There is no situation in this document where that is the answer |
 
@@ -358,6 +380,9 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 | `opened the pull request but could not read it back` | `gh pr create` succeeded, as `Already done in this run` lists, and the `gh pr view` after it failed or answered nothing | Do not open another. Read the pull request once `gh` answers, then continue from §5 |
 | `there is no pull request for this branch` | `--merge` ran before `--pr` opened one | Run `--pr` first |
 | `gh could not read the pull request for this branch` | `gh` failed for a reason it names, such as `origin` not being a GitHub host | Act on what gh said. Where no GitHub route exists, land the branch through the remote's own review and run `--cleanup` |
+| `pull request #<n> is waiting for an approving review` | GitHub reports the merge as `BLOCKED` and the review decision as `REVIEW_REQUIRED` | Tell the user who needs to review it, and wait. Re-run `--merge` once it is approved |
+| `a reviewer asked for changes on pull request #<n>` | GitHub reports the merge as `BLOCKED` and the review decision as `CHANGES_REQUESTED` | Read the review, make the changes on the branch, run `--pr`, and ask the reviewer to look again |
+| `GitHub reports the merge state as BLOCKED`, or `as DIRTY` | A rule on the base is not satisfied, and neither a review nor a check that has reported is the cause: an unresolved conversation, or a required check that has not started. `DIRTY` is a conflict | For `BLOCKED`, read the pull request page, which names the rule, then report it and wait. For `DIRTY`, §3 |
 | `the title of pull request #<n> cannot be used as the squash subject` | The title on GitHub is empty or holds a double quote, which PowerShell 5.1 cannot pass to `gh` intact | Change the title with `gh pr edit <n> --title "<type>: <outcome>"`, then re-run `--merge` |
 | `gh could not read your GitHub login` | `gh api user` returns no login: a token without the `read:user` scope, a lapsed SSO authorisation, or an error from GitHub. The author check compares that login against the pull request's author, and the script never guesses it | Act on what gh said, then `gh auth status`. Authenticate again where that is the cause: [`setting-up.md`](setting-up.md) §3.3 |
 | `this stage needs a route to GitHub, and there is none` | No usable `gh`: `origin` is not on a GitHub host `gh` is logged in to, or this is a cloud session without one | Follow the route the stop prints |
@@ -373,7 +398,9 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 | `origin could not be read to say whether it still has <branch>` | `git ls-remote` failed, so the remote branch may hold commits this checkout has not seen | Fix the connection and re-run |
 | `origin/<branch> holds a commit this checkout does not have` | The branch was pushed to after the fetch, or this clone's fetch configuration leaves it out | `git fetch origin <branch>`, then re-run `--cleanup` |
 | `the local branch <branch> moved while this was running`, or `the remote branch` | A commit arrived between the proof and the delete, and that branch was not deleted | Re-run `--cleanup`, which reads the new commits |
-| `gh could not read the merge commit for pull request #<n>` (after the merge) | The squash merge went through, and the `gh pr view` that reads the merge commit back failed for the reason it names above the stop | Act on what gh said, then confirm the squashed commit is on `git log --oneline origin/<base>` and finish with `--cleanup --branch <branch>` (`-Cleanup -Branch` in PowerShell). The merge is done, as `Already done in this run` lists |
+| `Not yet: pull request #<n> was accepted for merging, and has not merged` (exit 3) | `gh pr merge` succeeded and the pull request is open: a merge queue or auto-merge holds it. Nothing is deleted | Wait for it to land, then run the `--cleanup` line the message prints. Do not run `--merge` again. If the queue drops it, report that |
+| `gh could not read pull request #<n> back after the merge command` | `gh pr merge` succeeded, as `Already done in this run` lists, and the `gh pr view` after it failed for the reason it names above the stop. Whether it merged is not known | Act on what gh said, then look at the pull request. Once it has merged, finish with `--cleanup --branch <branch>` (`-Cleanup -Branch` in PowerShell) |
+| `pull request #<n> is <state> after the merge command, not MERGED` | `gh pr merge` succeeded and the pull request is neither merged nor open | Report it and wait. Nothing is deleted |
 | `the pull request merged but GitHub did not report a merge commit` (after the merge) | The squash merge went through, and `gh` answered with no merge commit in it | Confirm the squashed commit is on `git log --oneline origin/<base>` and finish with `--cleanup --branch <branch>` |
 | `<base> could not be fast-forwarded, and it has not drifted` (after the merge) | Local `<base>` is still on `origin/<base>`'s history, so the fast-forward failed on the working tree, for the reason in git's message above the note — a file it cannot write, held open by a process or read-only | Close whatever holds that file, or clear its read-only flag, then `git merge --ff-only origin/<base>` from the primary checkout |
 | `worktree not removed - it is locked` (after the merge) | Another tool owns that worktree's lifecycle, such as an agent session | Leave it through that tool. Otherwise `git worktree unlock <path>` from the primary checkout first. The script does not unlock it for you |
@@ -400,7 +427,7 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 - [ ] Show the user any conflict resolution before committing it
 - [ ] Never `git branch -D` until `git log` has confirmed the work is on `main`
 - [ ] Never stash, reset or discard uncommitted work to make an operation possible — ask
-- [ ] Never merge with checks failing
+- [ ] Never merge with checks failing, or past a review GitHub requires
 - [ ] Never `--declare` a change you did not intend, and never `--acknowledge` a path or a line you did not look at
 - [ ] If `git fetch` or a `gh` command fails, say so. Never report success from a failed or stale command
 - [ ] Always give the user the PR URL and the §7 report block

@@ -4,7 +4,8 @@
 # scripts under test call, and exits 64 on anything else, so that a new call is a failing
 # test rather than a silent success.
 #
-#   $FAKE_GH_STATE       the JSON state file: login, auth, host, origin, fail, prs, defaults
+#   $FAKE_GH_STATE       the JSON state file: login, auth, host, origin, fail, prs, defaults,
+#                        and optionally autoDelete and mergeLeaves
 #   $FAKE_GH_STATE.log   one JSON array of arguments per call, in order
 #
 # On Windows, tests/fakes/gh-shim.cs is compiled to gh.exe and hands its arguments over in
@@ -91,7 +92,7 @@ print_jq() {
 }
 
 # Only the fields --json named reach --jq, and an unknown one is refused, as gh does.
-FIELDS='["number","state","url","title","body","isDraft","author","baseRefName","headRefName","headRefOid","mergeable","mergeStateStatus","mergeCommit","statusCheckRollup"]'
+FIELDS='["number","state","url","title","body","isDraft","author","baseRefName","headRefName","headRefOid","mergeable","mergeStateStatus","reviewDecision","mergeCommit","statusCheckRollup"]'
 select_fields() {
   local unknown
   [ -n "$JSON" ] || die "fake gh: '$CMD' is only implemented with --json" 64
@@ -166,7 +167,7 @@ case "$CMD" in
       | .prs += [{number: $n, state: "OPEN", url: "https://github.com/acme/widget/pull/\($n)",
           title: $t, body: $body, isDraft: $draft, author: {login: .login},
           baseRefName: $b, headRefName: $h, headRefOid: $oid, mergeCommit: null,
-          mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", statusCheckRollup: []} + .defaults]'
+          mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "", statusCheckRollup: []} + .defaults]'
     jqx -r '.prs[-1].url' "$STATE"
     ;;
 
@@ -189,6 +190,12 @@ case "$CMD" in
     [ "$(jqx -r .state <<<"$PR")" = 'OPEN' ] || die "Pull request #$NUMBER is not open"
     [ "$(jqx -r .isDraft <<<"$PR")" = 'false' ] || die "Pull request #$NUMBER is still a draft"
     [ "$(jqx -r .mergeStateStatus <<<"$PR")" != 'BLOCKED' ] || die "Pull request #$NUMBER is not mergeable: the base branch policy prohibits the merge."
+    # A merge queue takes the request and exits 0. .mergeLeaves is the state it leaves behind.
+    left=$(jqx -r '.mergeLeaves // empty' "$STATE")
+    if [ -n "$left" ]; then
+      update_state --argjson n "$NUMBER" --arg s "$left" '(.prs[] | select(.number == $n)) |= (.state = $s | .queued = ($s == "OPEN"))'
+      exit 0
+    fi
     head=$(jqx -r .headRefOid <<<"$PR")
     [ -z "$MATCH" ] || [ "$MATCH" = "$head" ] || die 'Head branch was modified. Review and try the merge again.'
     base_ref="refs/heads/$(jqx -r .baseRefName <<<"$PR")"

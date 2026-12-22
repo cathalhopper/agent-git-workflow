@@ -31,6 +31,13 @@ check_pr_open() {
 check_pr_draft() { pr_is .state OPEN; pr_is .isDraft true; }
 check_pr_absent() { [ "$(jq '.prs | length' "$BOX/gh.json" | tr -d '\r')" = 0 ] || echo 'a pull request was opened'; }
 check_pr_merged() { pr_is .state MERGED; }
+# A run that only queued the merge says neither that it merged nor that it cleaned up, and
+# lists the command it ran.
+check_only_queued() {
+  pr_is .state OPEN
+  ! grep -iE '^Merged:|^Cleanup:|request merged|merge itself went through' "$BOX/said" > /dev/null || echo 'the output says it merged'
+  sed -n '/^Already done in this run/,$p' "$BOX/said" | grep '^  gh pr merge 1 --squash' > /dev/null || echo 'the merge command is not listed as done'
+}
 check_acknowledged() {
   jq -r '.prs[-1].body' "$BOX/gh.json" | tr -d '\r' \
     | grep 'Reviewed and intended: .vscode/settings.json, package-lock.json' > /dev/null \
