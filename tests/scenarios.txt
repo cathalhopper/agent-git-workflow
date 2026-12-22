@@ -1,0 +1,126 @@
+# The scenario table. Both runners read it: tests/finish.bats runs every row through
+# finish.sh, tests/finish.Tests.ps1 through finish.ps1, and a row that passes in both is
+# the proof that the two halves behave identically there. tests/README.md says how to add one.
+#
+# id      Consecutive rows with one id are the steps of one test, in one box.
+# group   live      must pass
+#         pending   states behaviour the scripts do not have. It runs, and is reported as
+#                   pending while it fails. Once it passes, the build fails until the row
+#                   is made live. "pending,ps1" is pending there and live in the other shell
+#         old-git   runs only on a git older than 2.38; every other row needs 2.38
+# setup   words from tests/lib/setups.sh, run in order. "+" continues the box as it is
+# args    written for finish.sh; the harness spells them for finish.ps1. {LANDED} is a value
+#         a setup recorded
+# exit    0, 1 (stop), 2 (usage), 3 (not yet)
+# state   same      nothing changed: refs, trees, stashes, worktrees, config, origin, GitHub
+#         moved     something did
+# stop    the first "Stop:" line, whole. Empty means there must not be one
+# says    text the output has to hold, or empty
+# checks  words from tests/lib/checks.sh, or empty
+#
+# id | group | setup | args | exit | state | stop | says | checks
+
+# ---- the bare report
+clean                     | live | claimed                      | | 0 | same | | No findings. That is not an approval |
+in-worktree               | live | claimed worktree             | | 0 | same | | worktree      |
+report-without-gh         | live | claimed no-gh                | | 0 | same | | no gh here |
+report-flags-files        | live | claimed flagged              | | 0 | same | | names the flagged paths above |
+report-behind             | live | claimed base-moved           | | 0 | same | | 1 behind origin/main; merge-tree predicts no conflicts |
+report-behind-conflict    | live | claimed conflict             | | 0 | same | | merge-tree predicts conflicts in: src/limits.txt |
+report-unpushed           | live | claimed unpushed             | | 0 | same | | 1 local commit(s) not on origin/feat/api-rate-limiting |
+report-other-prefix       | live | claimed only-other-prefix    | | 0 | same | | origin has no branch feat/api-rate-limiting |
+report-scaffolding        | live | claimed scaffolding          | | 0 | same | | 2 added line(s) look like leftovers | lists-both-leftovers
+report-non-ascii          | live | claimed flagged-non-ascii    | | 0 | same | | é.key - credentials do not belong |
+second-remote-broken      | live | claimed broken-upstream      | | 0 | same | | git fetch could not update upstream |
+stop-on-stderr            | live | cloned                       | | 1 | same | you are on main | | stop-on-stderr
+dirty                     | live | claimed dirty                | | 1 | same | the working tree is not clean | notes.txt |
+dirty-worktree            | live | claimed worktree dirty       | | 1 | same | the working tree is not clean | notes.txt |
+on-main                   | live | cloned                       | | 1 | same | you are on main | |
+detached                  | live | claimed detached             | | 1 | same | HEAD is detached | |
+origin-unreachable        | live | claimed origin-gone          | | 1 | same | git fetch could not reach origin | git said: |
+no-claim                  | live | unclaimed                    | | 1 | same | the first commit on this branch is not a claim commit | |
+no-claim-with-scope       | live | unclaimed                    | --scope "a token bucket" | 0 | same | | |
+not-your-claim            | live | theirs                       | | 1 | same | you did not create this branch | Bob Example <bob@example.com> |
+secret                    | live | claimed secret               | | 1 | same | an added line looks like a credential | src/key.txt:1 |
+gh-login-unreadable       | live | claimed gh-user-fails        | | 1 | same | gh could not read your GitHub login | gh said: HTTP 403 |
+two-stages                | live | claimed                      | --pr --merge | 2 | same | | two stage flags given |
+
+# ---- --pr
+pr-dry-run                | live | claimed                      | --pr --dry-run --testing "ran the suite" | 0 | same | | dry run complete |
+pr-without-testing        | live | claimed                      | --pr | 2 | same | | "<what you ran>" |
+pr-dirty                  | live | claimed dirty                | --pr --testing "ran the suite" | 1 | same | the working tree is not clean | |
+pr-not-your-claim         | live | theirs                       | --pr --testing "ran the suite" | 1 | same | you did not create this branch | |
+pr-unacknowledged         | live | claimed flagged              | --pr --testing "ran the suite" | 1 | same | some changed files need a decision before this opens a pull request | package-lock.json |
+pr-acknowledges-one       | live | claimed flagged              | --pr --testing "ran the suite" --acknowledge "package-lock.json" | 1 | same | some changed files need a decision before this opens a pull request | .vscode/settings.json |
+pr-acknowledges-unflagged | live | claimed flagged              | --pr --testing "ran the suite" --acknowledge "src/bucket.txt" | 2 | same | | names a path this run did not flag: src/bucket.txt |
+pr-acknowledged           | live | claimed flagged              | --pr --testing "ran the suite" --acknowledge ".vscode/settings.json,package-lock.json" | 0 | moved | | | pushed pr-open acknowledged
+pr-conflict               | live | claimed conflict             | --pr --testing "ran the suite" | 1 | same | the merge conflicts | src/limits.txt |
+pr-pushes-commits         | live | claimed unpushed             | --pr --testing "ran the suite" | 0 | moved | | | pushed pr-open
+pr-draft                  | live | claimed                      | --pr --draft --testing "ran the suite" | 0 | moved | | | pushed pr-draft
+pr-refreshes-body         | live | claimed pr unpushed          | --pr --testing "ran the suite" | 0 | moved | | already open | pushed pr-open
+pr-closed                 | live | claimed pr pr-closed         | --pr --testing "ran the suite" | 1 | same | a pull request already exists for this branch and its state is CLOSED | |
+pr-not-your-pr            | live | claimed pr pr-theirs unpushed | --pr --testing "ran the suite" | 1 | same | pull request #1 was opened by bob, not by you (alice) | |
+pr-unreadable             | live | claimed pr-unreadable        | --pr --testing "ran the suite" | 1 | moved | opened the pull request but could not read it back | Already done in this run | pushed pr-open
+pr-non-ascii              | live | claimed flagged-non-ascii    | --pr --testing "ran the suite" | 1 | same | some changed files need a decision before this opens a pull request | é.key |
+pr-non-ascii-acknowledged | live | claimed flagged-non-ascii    | --pr --testing "ran the suite" --acknowledge "é.key" | 0 | moved | | | pushed pr-open acknowledged-non-ascii
+pr-without-gh             | live | claimed unpushed no-gh       | --pr --testing "ran the suite" | 3 | moved | | title  feat: rate limiting on the public API | pushed pr-absent
+pr-in-the-cloud           | live | claimed unpushed cloud       | --pr --testing "ran the suite" | 3 | moved | | title  feat: rate limiting on the public API | pushed pr-absent
+
+# ---- --merge
+merge-dry-run             | live | claimed pr                   | --merge --dry-run | 0 | same | | dry run complete |
+merge-dry-run-worktree    | live | claimed worktree pr          | --merge --dry-run | 0 | same | | dry run complete |
+merge-without-gh          | live | claimed pr no-gh             | --merge | 1 | same | gh is not installed, or is not authenticated | gh auth login |
+merge-without-pr          | live | claimed                      | --merge | 1 | same | there is no pull request for this branch | |
+merge-unpushed            | live | claimed pr unpushed          | --merge | 1 | same | the pull request head is not what you have locally | |
+merge-remote-ahead        | live | claimed pr remote-ahead      | --merge | 1 | same | the pull request head is not what you have locally | |
+merge-draft               | live | claimed pr pr-draft          | --merge | 1 | same | pull request #1 is a draft | |
+merge-closed              | live | claimed pr pr-closed         | --merge | 1 | same | pull request #1 is CLOSED, not OPEN | |
+merge-not-your-pr         | live | claimed pr pr-theirs         | --merge | 1 | same | pull request #1 was opened by bob, not by you (alice) | |
+merge-wrong-base          | live | claimed pr pr-wrong-base     | --merge | 1 | same | pull request #1 targets release, but this branch resolves to main | |
+merge-quoted-title        | live | claimed pr pr-quoted-title   | --merge | 1 | same | the title of pull request #1 cannot be used as the squash subject | |
+merge-conflicting         | live | claimed pr pr-conflicting    | --merge | 1 | same | GitHub reports pull request #1 has conflicts | |
+merge-blocked             | live | claimed pr pr-blocked        | --merge | 1 | same | GitHub reports the merge state as BLOCKED | |
+merge-behind              | live | claimed pr pr-behind         | --merge | 3 | same | | Not yet: pull request #1 is behind main |
+merge-checks-failing      | live | claimed pr pr-failing        | --merge | 1 | same | 1 of 2 checks are failing | lint |
+merge-checks-pending      | live | claimed pr pr-pending        | --merge | 3 | same | | Not yet: 1 of 2 checks are still running |
+merge-checks-missing      | live | claimed workflows pr pr-no-checks | --merge | 1 | same | this repository has workflows but the pull request has no check runs | |
+merge-no-ci               | live | claimed pr pr-no-checks      | --merge | 0 | moved | | none configured on this repository | squashed branch-gone main-current
+merge-commit-unreadable   | live | claimed pr merge-commit-unreadable | --merge | 1 | moved | gh could not read the merge commit for pull request #1 | Already done in this run | pr-merged squashed branch-kept
+merge-keeps-the-base      | live | claimed pr base-moved        | --merge | 0 | moved | | | squashed base-work-kept branch-gone main-current
+merge-auto-delete         | live | claimed pr auto-delete       | --merge | 0 | moved | | remote branch already gone | squashed branch-gone main-current
+merge-locked-worktree     | live | claimed worktree locked pr   | --merge | 0 | moved | | it is locked | squashed worktree-kept local-branch-kept remote-branch-gone
+
+# ---- claim to cleanup, from the primary checkout and from a worktree
+happy-path                | live | claimed unpushed             | | 0 | same | | |
+happy-path                | live | +                            | --pr --testing "ran the suite" | 0 | moved | | opened #1 | pushed pr-open
+happy-path                | live | +                            | --merge | 0 | moved | | Merged:  feat/api-rate-limiting -> main | squashed pr-merged branch-gone main-current
+happy-path-worktree       | live | claimed unpushed worktree    | | 0 | same | | |
+happy-path-worktree       | live | base-moved                   | --pr --testing "ran the suite" | 0 | moved | | opened #1 | pushed pr-open
+happy-path-worktree       | live | +                            | --merge | 0 | moved | | worktree removed | squashed base-work-kept pr-merged branch-gone worktree-gone main-current
+
+# ---- --cleanup
+cleanup                   | live | claimed pr landed            | --cleanup | 0 | moved | | | branch-gone main-current
+cleanup-dry-run           | live | claimed pr landed            | --cleanup --dry-run | 0 | same | | dry run complete |
+cleanup-worktree          | live | claimed worktree pr landed   | --cleanup | 0 | moved | | | branch-gone worktree-gone main-current
+cleanup-from-main         | live | claimed pr landed on-main    | --cleanup --branch feat/api-rate-limiting | 0 | moved | | | branch-gone main-current
+cleanup-by-sha            | live | claimed pr landed no-gh      | --cleanup --sha {LANDED} | 0 | moved | | | branch-gone main-current
+cleanup-not-merged        | live | claimed pr                   | --cleanup | 1 | same | the local branch feat/api-rate-limiting holds work that is not proven to be on origin/main | | branch-kept
+cleanup-late-commit       | live | claimed pr landed unpushed   | --cleanup | 1 | same | the local branch feat/api-rate-limiting holds work that is not proven to be on origin/main | feat: allow a burst | branch-kept
+cleanup-late-push         | live | claimed pr landed remote-ahead | --cleanup | 1 | same | origin/feat/api-rate-limiting holds work that is not proven to be on origin/main | feat: refill the bucket | branch-kept
+cleanup-any-old-sha       | live | claimed old-commit           | --cleanup --sha {OLD} | 1 | same | the local branch feat/api-rate-limiting holds work that is not proven to be on origin/main | feat: add the token bucket | branch-kept
+cleanup-not-your-claim    | live | theirs old-commit            | --cleanup --sha {OLD} | 1 | same | you did not create this branch | Bob Example <bob@example.com> | branch-kept
+cleanup-late-revert       | live | claimed pr landed revert     | --cleanup | 1 | same | the local branch feat/api-rate-limiting holds work that is not proven to be on origin/main | revert: drop the token bucket | branch-kept
+cleanup-commit-during     | live | claimed pr landed commit-during-cleanup | --cleanup | 1 | moved | the local branch feat/api-rate-limiting moved while this was running | Already done in this run | late-commit-kept
+cleanup-landed-not-yours  | live | claimed pr landed as-bob     | --cleanup | 1 | same | you did not create this branch | Alice Example <alice@example.com> | branch-kept
+cleanup-auto-deleted      | live | claimed pr auto-delete landed | --cleanup | 0 | moved | | remote branch already gone | branch-gone main-current
+cleanup-other-prefix      | live | claimed pr landed only-other-prefix | --cleanup | 0 | moved | | remote branch already gone | branch-gone other-prefix-kept main-current
+cleanup-base-moved        | live | claimed pr landed base-moved | --cleanup | 0 | moved | | | branch-gone main-current base-work-kept
+cleanup-unknown-sha       | live | claimed pr                   | --cleanup --sha 0123abc | 1 | same | no commit in this repository is named 0123abc | | branch-kept
+cleanup-dirty             | live | claimed pr landed dirty      | --cleanup | 1 | same | the primary checkout is on feat/api-rate-limiting and has uncommitted changes | | branch-kept
+cleanup-remote-unreachable | live | claimed pr landed origin-gone | --cleanup | 1 | same | git fetch could not reach origin | |
+
+# ---- git older than 2.38, which CI runs in an ubuntu:22.04 container with git 2.34
+old-git-report            | live,old-git | claimed                   | | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
+old-git-pr                | live,old-git | claimed unpushed no-gh    | --pr --testing "ran the suite" | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
+old-git-merge             | live,old-git | claimed pr                | --merge | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
+old-git-cleanup           | live,old-git | claimed old-commit        | --cleanup --sha {OLD} | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | | branch-kept

@@ -55,6 +55,8 @@ Copy-Item -Recurse <path-to-agent-git-workflow>\docs\development\* docs\developm
 Copy-Item -Recurse <path-to-agent-git-workflow>\scripts\* scripts\
 ```
 
+Copy nothing else but what §5 names. `tests/` and `.github/` here verify this repository, not yours.
+
 The paths are fixed. The scripts cite `docs/development/finishing-work.md` by path in their stop messages, so keep the documents where they land.
 
 ## 2. Set the executable bit on the shell scripts

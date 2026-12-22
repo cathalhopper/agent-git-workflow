@@ -1182,8 +1182,7 @@ added_lines() {
 }
 
 # Prints "path:lineno" for every added line whose content matches the extended regular
-# expression $1, in diff order. $2 is 'i' for a case-insensitive match and empty otherwise. $3 is
-# an extended regular expression that excludes a content line from the result, or empty.
+# expression $1, in diff order. $2 is 'i' for a case-insensitive match and empty otherwise.
 #
 # The path is not part of the match. added_lines emits "path:lineno<TAB>content", so a
 # pattern handed the whole line matches the path too, and a repository with a directory
@@ -1194,7 +1193,7 @@ added_lines() {
 # expressions such as {36}, and the awk that ships with macOS does not support them, so an
 # awk secret scan matches nothing there and says so no more loudly than an empty diff.
 match_added_content() {
-  local re="$1" fold="$2" skip="$3" lines nums
+  local re="$1" fold="$2" lines nums
   lines=$(added_lines)
   [ -n "$lines" ] || return 0
 
@@ -1205,15 +1204,15 @@ match_added_content() {
   else
     nums=$(printf '%s\n' "$lines" | cut -f2- | grep -nE "$re" || true)
   fi
-  [ -z "$skip" ] || nums=$(printf '%s\n' "$nums" | grep -ivE "$skip" || true)
   nums=$(printf '%s\n' "$nums" | cut -d: -f1 | grep -v '^$' || true)
   [ -n "$nums" ] || return 0
 
-  # index and substr rather than a regex: nothing here needs one, and the awk that ships
-  # with macOS is the reason the matching stayed in grep in the first place.
-  printf '%s\n' "$lines" | awk -v nums="$nums" '
-    BEGIN { n = split(nums, a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i] + 0] = 1 }
-    (FNR in want) { i = index($0, "\t"); print (i ? substr($0, 1, i - 1) : $0) }
+  # The numbers, a blank line, then the lines they count. The numbers are input rather than
+  # an awk -v variable: the awk that ships with macOS refuses a value holding a newline.
+  printf '%s\n\n%s\n' "$nums" "$lines" | awk '
+    !body && $0 == "" { body = 1; next }
+    !body             { want[$0 + 0] = 1; next }
+    (++n in want)     { i = index($0, "\t"); print (i ? substr($0, 1, i - 1) : $0) }
   '
 }
 
@@ -1331,7 +1330,7 @@ scan_scaffolding() {
   [ -n "$SCAFFOLDING_PATTERN" ] && re="$re|$SCAFFOLDING_PATTERN"
   # The shipped scripts quote these patterns in their own text, so adopting or updating
   # them would otherwise report the workflow's own files as leftovers.
-  hits=$(match_added_content "$re" '' '' \
+  hits=$(match_added_content "$re" '' \
     | grep -vE '^scripts/((finish|setup|env-capabilities)\.(sh|ps1)|finish-project\.(sh|ps1)\.example):' \
     || true)
   if [ -n "$hits" ]; then
@@ -1342,42 +1341,89 @@ scan_scaffolding() {
   fi
 }
 
+# Prints "path:lineno" for every added line that assigns a literal credential to a name
+# holding secret, token, password or api_key: a quoted value of 16 characters or more with
+# a letter and a digit among them. The files whose syntax leaves a value unquoted are the
+# only ones where an unquoted value counts; anywhere else it is an identifier or a call.
+#
+# Every assignment on a line is tried, and the value alone is tested. The length is counted
+# rather than written as {16,}, which the awk that ships with macOS does not support.
+match_literal_secrets() {
+  added_lines | awk '
+    BEGIN {
+      ws = "[ \t\r\f\v]*"
+      name = "(secret|token|passwd|password|api[_-]?key)[a-z0-9_]*[\"\047]?" ws "[:=]" ws
+    }
+    function is_literal(s, unquoted,   at, rest, quoted, v) {
+      while (match(s, name)) {
+        at = RSTART
+        rest = substr(s, RSTART + RLENGTH)
+        quoted = (rest ~ /^["\047]/)
+        if (quoted) rest = substr(rest, 2)
+        if ((quoted || unquoted) && match(rest, /^[a-z0-9_+\/=.-]+/)) {
+          v = substr(rest, 1, RLENGTH)
+          if (length(v) >= 16 && v ~ /[0-9]/ && v ~ /[a-z]/ &&
+              (!quoted || substr(rest, RLENGTH + 1, 1) ~ /["\047]/)) return 1
+        }
+        s = substr(s, at + 1)
+      }
+      return 0
+    }
+    {
+      i = index($0, "\t")
+      where = substr($0, 1, i - 1)
+      file = tolower(where)
+      sub(/:[0-9]+$/, "", file)
+      sub(/^.*\//, "", file)
+      if (is_literal(tolower(substr($0, i + 1)), file ~ /^\.env|\.(ini|properties|cfg)$/)) print where
+    }
+  '
+}
+
+# The matched text is never printed, by the finding or by the stop. A script that echoes a
+# credential into a terminal log, a CI log or an agent transcript has made the problem worse.
 scan_secrets() {
-  local vendor generic reference hits
-  # Deliberately conservative: over-reporting a secret is safe, missing one is not.
-  #
-  # Two patterns, because only one of them can be narrowed. A vendor prefix is
-  # unambiguous: a line carrying one is a hit whatever else the line says.
+  local vendor key hits literals n h
+  # A vendor prefix with enough of a token after it, or a private key header, is
+  # unambiguous: the line is a stop whatever else it says, and no flag clears it. The
+  # trailing length is what keeps npm_config_registry, or a prefix named in prose, out.
   vendor='ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|gh[ousr]_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-|AIza[0-9A-Za-z_-]{35}'
+  key='sk-(ant|proj)-[A-Za-z0-9_-]{32,}|[sr]k_live_[A-Za-z0-9]{24,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|xoxe-[A-Za-z0-9-]{20,}'
+  vendor="$vendor|(^|[^A-Za-z0-9])($key)"
 
-  # The generic pattern claims that a value is a literal credential. Its alphabet holds no
-  # $, {, ( or <, so ${VAR}, getenv(...), os.environ[...] and <PLACEHOLDER> cannot match.
-  generic='(secret|token|passwd|password|api[_-]?key)[[:space:]]*[:=][[:space:]]*'"['\"]"'?[A-Za-z0-9_+/=.-]{12,}'
+  # In the C locale: both patterns are ASCII, and a line holding bytes that are not valid
+  # in the locale's encoding is otherwise one grep calls binary and does not number.
+  hits=$(export LC_ALL=C; match_added_content "$vendor" 'i')
 
-  # Each entry is a claim about a value that names a credential rather than carrying one:
-  # an environment accessor reads it where the program runs and holds nothing itself. This
-  # narrows the generic pattern alone, so it can never hide a vendor prefix. Do not widen
-  # it to clear a stop - a stop clearable only by asserting something false teaches people
-  # to assert it.
-  reference='os\.environ|os\.getenv|process\.env|import\.meta\.env|deno\.env|system\.getenv|getenv|env\.fetch'
+  # A literal is a claim about a value, and one that can be wrong: a fixture, a public
+  # identifier. It is a finding --acknowledge clears, by path and line.
+  literals=$(export LC_ALL=C; match_literal_secrets)
+  if [ -n "$hits" ] && [ -n "$literals" ]; then
+    literals=$(printf '%s\n' "$literals" | grep -vxF -e "$hits" || true)
+  fi
+  if [ -n "$literals" ]; then
+    n=$(printf '%s\n' "$literals" | wc -l | tr -d ' ')
+    finding 'possible secret' "$n added line(s) assign what reads as a literal credential, text not shown:"
+    while IFS= read -r h; do
+      plain "  secret:$h"
+      add_flagged "secret:$h"
+    done <<EOF
+$literals
+EOF
+  fi
 
-  hits=$(
-    { match_added_content "$vendor" 'i' ''
-      match_added_content "$generic" 'i' "$reference"
-    } | sort -u || true
-  )
   if [ -n "$hits" ]; then
-    # The matched text is never printed. A script that echoes a credential into a
-    # terminal log, a CI log or an agent transcript has made the problem worse.
     stop \
       'an added line looks like a credential' \
       'the matched text is deliberately not shown - printing it would spread it further.' \
       'Look at these lines yourself:' \
       '' \
-      "$(printf '%s\n' "$hits" | head -20 | sed 's/^/  /')" \
+      "$(printf '%s\n' "$hits" | sed -n '1,20s/^/  /p')" \
       '' \
-      'If it is a false positive, the fix is to change the line so it does not read as a' \
-      'secret. There is no flag to wave this through, and that is deliberate'
+      'Remove the credential, and rotate it if it was ever pushed: a pushed credential is' \
+      'spent, whatever happens to the branch. A commit that removes it leaves it in the' \
+      "branch's history, and this workflow never force-pushes, so ask the user how to get it" \
+      'out of there. No flag clears this stop'
   fi
 }
 
@@ -1489,15 +1535,13 @@ finished_checks() {
   fi
 }
 
-# The acknowledgement gate. Not an override: it can only name paths this run flagged,
+# The acknowledgement gate. Not an override: it can only name what this run flagged,
 # it has to be re-supplied every run because the flagged set is recomputed from the
 # actual diff, and what was acknowledged is written into the pull request body where a
 # human reviewer sees it. Scaffolding findings deliberately do not gate - gating on them
 # would train people to acknowledge reflexively, which is how a gate stops working.
 ACK_OK=''
 check_acknowledgements() {
-  [ -n "$FLAGGED" ] || return 0
-
   local acked='' item found f
   if [ -n "$ACK" ]; then
     while IFS= read -r item; do
@@ -1511,8 +1555,12 @@ EOF
       if [ "$found" -eq 0 ]; then
         echo "--acknowledge names a path this run did not flag: $item" >&2
         echo "it can only acknowledge findings that actually appeared, so that it cannot be" >&2
-        echo "used to pre-authorise anything. Flagged this run:" >&2
-        printf '%s\n' "$FLAGGED" | sed 's/^/  /' >&2
+        if [ -n "$FLAGGED" ]; then
+          echo "used to pre-authorise anything. Flagged this run:" >&2
+          printf '%s\n' "$FLAGGED" | sed 's/^/  /' >&2
+        else
+          echo "used to pre-authorise anything. Nothing was flagged this run." >&2
+        fi
         exit 2
       fi
       acked="${acked}${acked:+$'\n'}$item"
