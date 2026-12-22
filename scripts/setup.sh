@@ -76,6 +76,18 @@ tool_version() {
   if [ -n "$version" ]; then printf '%s' "$version"; else printf 'installed'; fi
 }
 
+# scripts/finish.* stops on a git older than this.
+GIT_NEEDS='2.38'
+
+# True when $1, a version tool_version printed, is older than GIT_NEEDS.
+git_too_old() {
+  local major minor
+  case "$1" in *.*) : ;; *) return 1 ;; esac
+  major="${1%%.*}"; minor="${1#*.}"; minor="${minor%%.*}"
+  [ "$major" -lt "${GIT_NEEDS%%.*}" ] ||
+    { [ "$major" -eq "${GIT_NEEDS%%.*}" ] && [ "$minor" -lt "${GIT_NEEDS#*.}" ]; }
+}
+
 # ------------------------------------------------------- platform detection
 
 OS="$(uname -s)"
@@ -169,6 +181,13 @@ fi
 
 section 'Steps this script will not do for you'
 
+if git_too_old "$(tool_version git)"; then
+  printf '  %sgit %s is too old: scripts/finish.* needs %s or newer.%s\n' "$YELLOW" "$(tool_version git)" "$GIT_NEEDS" "$RESET"
+  echo '  docs/development/setting-up.md section 3.1 has the upgrade commands.'
+  echo ''
+  add_action "upgrade git to $GIT_NEEDS or newer"
+fi
+
 # The identity git uses here - a repository setting over the global one - which is the
 # one scripts/finish.* compares with the claim commit author.
 GIT_NAME=$(git config --get user.name || true)
@@ -222,6 +241,8 @@ report_tool() {
   version=$(tool_version "$cmd")
   if [ -z "$version" ]; then
     row "$name" '-' 'MISSING - open a new shell, then re-run'
+  elif [ "$cmd" = 'git' ] && git_too_old "$version"; then
+    row "$name" "$version" "TOO OLD - needs $GIT_NEEDS or newer"
   else
     row "$name" "$version" 'OK'
   fi
