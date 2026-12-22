@@ -108,10 +108,10 @@ Do not open a PR you already know is red.
 
 | Finding | Matches | Gate |
 |---|---|---|
-| `credentials` | `.env`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `*.pfx` | `--acknowledge` |
-| `editor or OS` | `.vscode/`, `.idea/`, `*.swp`, `.DS_Store`, `Thumbs.db` | `--acknowledge` |
-| `lockfile` | the file names in `LOCKFILES` | `--acknowledge` |
-| `repo-governing` | the patterns in `GOVERNING_PATHS` | `--acknowledge` |
+| `credentials` | `.env`, `*.pem`, `*.key`, `id_rsa*`, `*.p12`, `*.pfx`, in any case | `--acknowledge` |
+| `editor or OS` | `.vscode/`, `.idea/`, `*.swp`, `.DS_Store`, `Thumbs.db`, in any case | `--acknowledge` |
+| `lockfile` | the file names in `LOCKFILES`, case-sensitive | `--acknowledge` |
+| `repo-governing` | the patterns in `GOVERNING_PATHS`, case-sensitive | `--acknowledge` |
 | `binary file` | an added file `.gitattributes` marks `binary` | `--acknowledge` |
 | `debug scaffolding` | the content of an added line matching the built-in leftover pattern or `SCAFFOLDING_PATTERN`, outside the shipped `scripts/finish.*`, `setup.*` and `env-capabilities.*` | none — a finding only |
 | `behind the base` | commits on `origin/main` the branch does not hold, and the files `git merge-tree` predicts a merge conflicts in | none — a finding only, on the bare run |

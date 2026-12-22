@@ -1120,6 +1120,29 @@ EOF
   return 1
 }
 
+# True when $1 is a name credentials are kept under, and when it is one an editor or an
+# operating system writes. In any case: a file called ID_RSA or prod.PEM holds what id_rsa
+# and prod.pem do. The names workflow.conf lists are the project's own and match exactly.
+is_credential_path() {
+  local rc=1
+  shopt -s nocasematch
+  case "$1" in
+    .env|.env.*|*/.env|*/.env.*|*.pem|*.key|id_rsa*|*/id_rsa*|*.p12|*.pfx) rc=0 ;;
+  esac
+  shopt -u nocasematch
+  return "$rc"
+}
+
+is_editor_path() {
+  local rc=1
+  shopt -s nocasematch
+  case "$1" in
+    .vscode/*|.idea/*|*.swp|.DS_Store|*/.DS_Store|Thumbs.db|*/Thumbs.db) rc=0 ;;
+  esac
+  shopt -u nocasematch
+  return "$rc"
+}
+
 scan_paths() {
   local added changed path attr
   added=$(git diff --name-only --diff-filter=A "origin/$BASE...HEAD")
@@ -1127,17 +1150,13 @@ scan_paths() {
 
   while IFS= read -r path; do
     [ -n "$path" ] || continue
-    case "$path" in
-      .env|.env.*|*/.env|*/.env.*|*.pem|*.key|id_rsa*|*/id_rsa*|*.p12|*.pfx)
-        finding 'credentials' "$path - credentials do not belong in the repository"
-        add_flagged "$path"
-        continue ;;
-      .vscode/*|.idea/*|*.swp|.DS_Store|*/.DS_Store|Thumbs.db|*/Thumbs.db)
-        finding 'editor or OS' "$path - personal config, not a project change"
-        add_flagged "$path"
-        continue ;;
-    esac
-    if is_lockfile "$path"; then
+    if is_credential_path "$path"; then
+      finding 'credentials' "$path - credentials do not belong in the repository"
+      add_flagged "$path"
+    elif is_editor_path "$path"; then
+      finding 'editor or OS' "$path - personal config, not a project change"
+      add_flagged "$path"
+    elif is_lockfile "$path"; then
       finding 'lockfile' "$path - a new dependency is a review question, not housekeeping"
       add_flagged "$path"
     elif is_governing_path "$path"; then
@@ -1530,7 +1549,8 @@ build_title() {
   fi
   local type outcome
   type=$(pr_type)
-  outcome="${CLAIM_SUBJECT#claim: }"
+  outcome="${CLAIM_SUBJECT#claim:}"
+  outcome="${outcome#"${outcome%%[! ]*}"}"
   if [ -z "$type" ]; then
     finding 'branch name' "$BRANCH does not start with a type from workflow.conf ($BRANCH_TYPES)"
     fine "                   the title will be \"$outcome\" - pass --title to choose it"

@@ -239,7 +239,7 @@ function Add-Note    { param([string]$Text) $script:NotesExtra += $Text }
 function Test-Declared {
     param([string]$Name)
     $script:DeclaredAsked += $Name
-    if ($script:Declared -contains $Name) {
+    if ($script:Declared -ccontains $Name) {
         $script:DeclaredUsed += $Name
         return $true
     }
@@ -549,7 +549,7 @@ function Get-WorktreeForBranch {
     $path = ''
     foreach ($line in @(git worktree list --porcelain)) {
         if ($line -like 'worktree *') { $path = $line.Substring(9) }
-        elseif ($line -eq $want) { return $path }
+        elseif ($line -ceq $want) { return $path }
     }
     return ''
 }
@@ -705,9 +705,9 @@ function Resolve-Base {
 # resolved base, the configured default, or any alternate base.
 function Test-BaseBranch {
     param([string]$Name)
-    if ($Name -in @('main', 'master', $script:BaseName)) { return $true }
-    if ($script:DefaultBase -and $Name -eq $script:DefaultBase) { return $true }
-    if ((Get-LongLivedBranches) -contains $Name) { return $true }
+    if ($Name -cin @('main', 'master', $script:BaseName)) { return $true }
+    if ($script:DefaultBase -and $Name -ceq $script:DefaultBase) { return $true }
+    if ((Get-LongLivedBranches) -ccontains $Name) { return $true }
     return $false
 }
 
@@ -726,7 +726,7 @@ function Get-LongLivedBranches {
 function Test-CutFrom {
     if ($script:BaseWhy -eq 'given with -Base') { return }
     foreach ($other in (Get-LongLivedBranches)) {
-        if ($other -eq $script:BaseName) { continue }
+        if ($other -ceq $script:BaseName) { continue }
         if (-not (Test-RemoteRef $other)) { continue }
         $fork = (Invoke-Quiet { git merge-base HEAD "refs/remotes/origin/$other" 2>$null }) | Select-Object -First 1
         if ($LASTEXITCODE -ne 0 -or -not $fork) { continue }
@@ -761,7 +761,7 @@ function Get-ClaimField {
     $buffer  = ''
     foreach ($line in ($script:ClaimBody -split "`n")) {
         $line = $line.TrimEnd("`r")
-        if (-not $inBlock -and $line -like "${Name}:*") {
+        if (-not $inBlock -and $line -clike "${Name}:*") {
             $inBlock = $true
             $buffer = ($line -replace "^${Name}:\s*", '')
             continue
@@ -805,7 +805,7 @@ function Import-WorkflowConfig {
         }
         $key   = $line.Substring(0, $eq)
         $value = $line.Substring($eq + 1)
-        switch ($key) {
+        switch -CaseSensitive ($key) {
             'PROJECT_NAME'          { if ($value) { $script:ProjectName = $value } }
             'DEFAULT_BASE'          { $script:DefaultBase = $value }
             'ALT_BASES'             { $script:AltBases = $value }
@@ -861,7 +861,7 @@ function Get-ConfigItems {
 function Test-Declarations {
     if ($script:Declared.Count -eq 0) { return }
     foreach ($item in $script:Declared) {
-        if ($script:DeclaredAsked -contains $item) { continue }
+        if ($script:DeclaredAsked -ccontains $item) { continue }
         Write-Err "-Declare names something no scan asked for: $item" -ForegroundColor Red
         Write-Err 'it can only declare what a scan stopped on this run, so that it cannot be used'
         Write-Err 'to pre-authorise anything.'
@@ -1048,7 +1048,7 @@ function Invoke-Preflight {
     $script:ScopeText = if ($Scope) { $Scope } else { Get-ClaimField 'Scope' }
     $script:ClaimTouches = Get-ClaimField 'Touches'
 
-    if ($script:ClaimSubject -notlike 'claim:*' -and -not $script:ScopeText) {
+    if ($script:ClaimSubject -cnotlike 'claim:*' -and -not $script:ScopeText) {
         Stop-Now 'the first commit on this branch is not a claim commit' @(
             "its subject is: $($script:ClaimSubject)",
             'starting-new-work.md section 4.4 says the first commit off the base branch',
@@ -1153,18 +1153,31 @@ function Test-GoverningPath {
     return $false
 }
 
+# True when $Path is a name credentials are kept under, and when it is one an editor or an
+# operating system writes. In any case: a file called ID_RSA or prod.PEM holds what id_rsa
+# and prod.pem do. The names workflow.conf lists are the project's own and match exactly.
+function Test-CredentialPath {
+    param([string]$Path)
+    return [regex]::IsMatch($Path, '(^|/)\.env($|\.)|\.pem$|\.key$|(^|/)id_rsa|\.p12$|\.pfx$', 'IgnoreCase, CultureInvariant')
+}
+
+function Test-EditorPath {
+    param([string]$Path)
+    return [regex]::IsMatch($Path, '^\.vscode/|^\.idea/|\.swp$|(^|/)\.DS_Store$|(^|/)Thumbs\.db$', 'IgnoreCase, CultureInvariant')
+}
+
 function Invoke-PathScan {
     $added   = @(git diff --name-only --diff-filter=A "origin/$($script:BaseName)...HEAD")
     $changed = @(git diff --name-only "origin/$($script:BaseName)...HEAD")
 
     foreach ($path in $changed) {
         if (-not $path) { continue }
-        if ($path -match '(^|/)\.env($|\.)|\.pem$|\.key$|(^|/)id_rsa|\.p12$|\.pfx$') {
+        if (Test-CredentialPath $path) {
             Add-Finding 'credentials' "$path - credentials do not belong in the repository"
             Add-Flagged $path
             continue
         }
-        if ($path -match '^\.vscode/|^\.idea/|\.swp$|(^|/)\.DS_Store$|(^|/)Thumbs\.db$') {
+        if (Test-EditorPath $path) {
             Add-Finding 'editor or OS' "$path - personal config, not a project change"
             Add-Flagged $path
             continue
@@ -1380,7 +1393,7 @@ function Test-Acknowledgements {
         foreach ($item in ($Acknowledge -split ',')) {
             $item = $item.Trim()
             if (-not $item) { continue }
-            if ($script:Flagged -notcontains $item) {
+            if ($script:Flagged -cnotcontains $item) {
                 Write-Err "-Acknowledge names a path this run did not flag: $item" -ForegroundColor Red
                 Write-Err 'it can only acknowledge findings that actually appeared, so that it cannot be'
                 Write-Err 'used to pre-authorise anything. Flagged this run:'
@@ -1391,7 +1404,7 @@ function Test-Acknowledgements {
         }
     }
 
-    $unacked = @($script:Flagged | Where-Object { $script:Acknowledged -notcontains $_ } | Select-Object -Unique)
+    $unacked = @($script:Flagged | Where-Object { $script:Acknowledged -cnotcontains $_ } | Select-Object -Unique)
     if ($unacked.Count -gt 0) {
         Stop-Now 'some changed files need a decision before this opens a pull request' @(
             'these were flagged above:',
@@ -1525,7 +1538,7 @@ function Build-PrTitle {
     }
 
     $type    = Get-PrType
-    $outcome = $script:ClaimSubject -replace '^claim:\s*', ''
+    $outcome = $script:ClaimSubject -creplace '^claim: *', ''
 
     if (-not $type) {
         Add-Finding 'branch name' "$($script:BranchName) does not start with a type from workflow.conf ($($script:BranchTypes))"
@@ -1851,7 +1864,7 @@ function Merge-PullRequest {
             'never merge or close a pull request you did not open. Tell them it looks ready')
     }
 
-    if ($baseRef -ne $script:BaseName) {
+    if ($baseRef -cne $script:BaseName) {
         Stop-Now "pull request #$($script:PrNumber) targets $baseRef, but this branch resolves to $($script:BaseName)" @(
             'merging it would put this work on the wrong branch. If the pull request is right and',
             "the resolution is wrong, re-run with -Base $baseRef")
@@ -2079,7 +2092,7 @@ function Update-LocalBase {
     if ($script:SimulatedSwitch) { $x = $script:BaseName }
     $dirty = @(git -C $script:Primary status --porcelain)
 
-    if ($x -eq $script:BaseName) {
+    if ($x -ceq $script:BaseName) {
         if ($dirty.Count -gt 0) {
             Write-Fine "$($script:BaseName) not updated - the primary checkout has uncommitted changes"
             $script:CleanupNotes += "$($script:BaseName) not updated (uncommitted changes there)"
