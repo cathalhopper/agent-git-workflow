@@ -29,6 +29,7 @@ report-behind             | live | claimed base-moved           | | 0 | same | |
 report-behind-conflict    | live | claimed conflict             | | 0 | same | | merge-tree predicts conflicts in: src/limits.txt |
 report-unpushed           | live | claimed unpushed             | | 0 | same | | 1 local commit(s) not on origin/feat/api-rate-limiting |
 report-other-prefix       | live | claimed only-other-prefix    | | 0 | same | | origin has no branch feat/api-rate-limiting |
+report-scaffolding        | live | claimed scaffolding          | | 0 | same | | 2 added line(s) look like leftovers | lists-both-leftovers
 report-non-ascii          | live | claimed flagged-non-ascii    | | 0 | same | | é.key - credentials do not belong |
 second-remote-broken      | live | claimed broken-upstream      | | 0 | same | | git fetch could not update upstream |
 stop-on-stderr            | live | cloned                       | | 1 | same | you are on main | | stop-on-stderr

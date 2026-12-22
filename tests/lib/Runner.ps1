@@ -63,12 +63,12 @@ function Invoke-ScriptUnderTest {
     $saved = @{}
     Get-ChildItem Env: | ForEach-Object { $saved[$_.Name] = $_.Value }
     $ErrorActionPreference = 'Continue'
-    Push-Location -LiteralPath (Get-Content -LiteralPath "$Box/cwd")
+    Push-Location -LiteralPath (Get-Content -Encoding UTF8 -LiteralPath "$Box/cwd")
     try {
         # What fx_isolate does in tests/lib/fixture.sh.
         Get-ChildItem Env: | Where-Object { $_.Name -cmatch '^(CLAUDE|GIT_|GH_)' } |
             ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
-        foreach ($line in (Get-Content -LiteralPath "$Box/env")) {
+        foreach ($line in (Get-Content -Encoding UTF8 -LiteralPath "$Box/env")) {
             $name, $value = $line -split '=', 2
             Set-Item -LiteralPath "Env:$name" -Value $value
         }
@@ -78,7 +78,7 @@ function Invoke-ScriptUnderTest {
         }
         $env:PATH = $script:PathFirst + [System.IO.Path]::PathSeparator + $env:PATH
 
-        $arguments = @(Get-Content -LiteralPath "$Box/args")
+        $arguments = @(Get-Content -Encoding UTF8 -LiteralPath "$Box/args")
         $said = @('' | & $script:Shell -NoProfile -NonInteractive -ExecutionPolicy Bypass `
             -File './scripts/finish.ps1' @arguments 2>&1)
         $code = $LASTEXITCODE

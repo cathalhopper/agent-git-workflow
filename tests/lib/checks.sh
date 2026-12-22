@@ -87,5 +87,11 @@ check_main_current() {
   [ -z "$(git -C "$c" status --porcelain)" ] || echo 'the primary checkout is dirty'
 }
 
+# The run named both of the lines setup_scaffolding left, and not the one between.
+check_lists_both_leftovers() {
+  [ "$(grep -oE 'src/leftover.txt:[0-9]+' "$BOX/said" | tr '\n' ' ')" = 'src/leftover.txt:1 src/leftover.txt:3 ' ] \
+    || echo 'the leftovers listed are not lines 1 and 3'
+}
+
 # The stop is on stderr, where a caller that captures stdout still sees it.
 check_stop_on_stderr() { tr -d '\r' < "$BOX/err" | grep '^Stop: ' > /dev/null || echo 'the Stop: line is not on stderr'; }

@@ -116,6 +116,13 @@ setup_flagged_non_ascii() {
   push_branch "$(here)"
 }
 
+# Two lines the scaffolding scan matches, with one between them that it does not.
+# Assembled, so that the scan does not match this file.
+setup_scaffolding() {
+  commit_file "$(here)" src/leftover.txt "$(printf 'FIX%s\nkept\nHA%s' ME CK)" 'feat: leftovers'
+  push_branch "$(here)"
+}
+
 # Assembled, so that this file does not read as a credential itself.
 setup_secret() {
   commit_file "$(here)" src/key.txt "AKIA""ABCDEFGHIJKLMNOP" 'feat: add a key'
