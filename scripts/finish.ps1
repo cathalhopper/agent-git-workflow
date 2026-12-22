@@ -2288,8 +2288,11 @@ function Confirm-Unmoved {
     }
     else {
         $was = $script:RemoteTip
+        $proven = $script:LocalTip
         Read-Tips $BranchRef
         $now = $script:RemoteTip
+        # Read-Tips reads the local tip again too, and what it finds there is not proven.
+        $script:LocalTip = $proven
     }
     if ($now -and $now -ne $was) {
         $had = if ($was) { $was } else { '(no branch)' }

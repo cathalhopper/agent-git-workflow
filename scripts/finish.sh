@@ -2232,12 +2232,15 @@ confirm_landed() {
 # proved. A tip that has gone holds nothing to lose.
 confirm_unmoved() {
   local branch="$1" which="$2" was="$LOCAL_TIP" now
+  local proven="$LOCAL_TIP"
   if [ "$which" = 'local' ]; then
     now=$(git -C "$PRIMARY" rev-parse --verify -q "refs/heads/$branch^{commit}" 2>/dev/null || true)
   else
     was="$REMOTE_TIP"
     read_tips "$branch"
     now="$REMOTE_TIP"
+    # read_tips reads the local tip again too, and what it finds there is not proven.
+    LOCAL_TIP="$proven"
   fi
   [ -z "$now" ] || [ "$now" = "$was" ] || stop \
     "the $which branch $branch moved while this was running" \
