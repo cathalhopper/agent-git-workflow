@@ -8,6 +8,10 @@ This repository is a template other projects copy. Everything under `docs/develo
 
 **Follow `docs/development/starting-new-work.md` as written**: check for overlap, then claim the work with a named branch and a claim commit before the first edit. Run it with `scripts/claim.sh` or `scripts/claim.ps1`, and report and wait on a `Stop:`.
 
+## Before releasing a version
+
+**`WORKFLOW_VERSION` in `scripts/workflow.conf`, the copy in `examples/`, and the newest heading in `CHANGELOG.md` are one number.** They change in one commit, and the check command compares them.
+
 ## Before landing any change
 
 **Follow `docs/development/finishing-work.md` as written, and run it with `scripts/finish.sh` or `scripts/finish.ps1`.** If the script prints `Stop:`, report the stop and wait, and never perform the same operation by hand. That document's manual steps are only for a script that cannot run at all.
@@ -15,6 +19,7 @@ This repository is a template other projects copy. Everything under `docs/develo
 ## Before changing a document
 
 - **Read `docs/development/README.md`.** Every document under `docs/development/` is written to its §2 standard and reviewed against its §6 list.
+- **The root `README.md` and `LITE.md` are exempt from that standard.** They are written for a person deciding whether to adopt this, so they explain, compare and give reasons. Every claim in them is still true of the code on `main`.
 - **A section number a script cites is kept**, or every citation to it changes in the same commit. §2 of that README has the grep that lists them.
 
 ## Before changing a script
@@ -25,6 +30,9 @@ This repository is a template other projects copy. Everything under `docs/develo
 - **A change to what a script does updates the document that states it**, in the same commit.
 
 ## Before committing
+
+**The subject is a conventional commit that names the change**: `fix(cleanup): verify branch content before deleting`, not `fix: cleanup bug`. `CONTRIBUTING.md` has the types.
+
 
 This repository's check command is `bash .github/check.sh`. Run it wherever `finishing-work.md` says to run `CHECK_COMMAND` or `scripts/check.sh`. It runs both parsers, the grep that proves nothing project-specific leaked, and every other invariant this repository states, and its summary names each step.
 
