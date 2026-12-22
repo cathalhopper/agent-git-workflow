@@ -54,6 +54,9 @@ setup_locked() { git -C "$BOX/alice" worktree lock --reason 'in use' "$(here)"; 
 # Alice is on main in the primary checkout, with the branch behind her.
 setup_on_main() { git -C "$BOX/alice" switch -q main; set_var CWD "$BOX/alice"; }
 
+# Whoever runs the scripts from here on is Bob.
+setup_as_bob() { set_identity "$BOX/alice" "$BOB"; }
+
 # --------------------------------------------------------------------------- the branch
 
 setup_dirty()    { make_dirty "$(here)"; }
@@ -62,6 +65,31 @@ setup_conflict() { make_conflicted "$(here)"; }
 
 # A commit that exists only in the clone.
 setup_unpushed() { commit_file "$(here)" src/burst.txt 'allow a burst' 'feat: allow a burst'; }
+
+# A commit, in the clone alone, that takes the branch's work back out.
+setup_revert() {
+  git -C "$(here)" rm -q src/bucket.txt
+  git -C "$(here)" commit -q -m 'revert: drop the token bucket'
+}
+
+# origin has other/<branch>, and not <branch>.
+setup_only_other_prefix() {
+  git -C "$(here)" push -q origin "HEAD:refs/heads/other/$(get_var BRANCH)"
+  git -C "$(here)" push -q origin --delete "$(get_var BRANCH)"
+}
+
+# While cleanup runs, between its proof and its delete, the branch gains a commit: the
+# switch to main in the primary checkout fires this hook. LATE is that commit.
+setup_commit_during_cleanup() {
+  cat > "$BOX/alice/.git/hooks/post-checkout" <<EOF
+#!/bin/sh
+b='refs/heads/$(get_var BRANCH)'
+late=\$(git commit-tree "\$b^{tree}" -p "\$b" -m 'feat: a late commit')
+git update-ref "\$b" "\$late"
+echo "\$late" > '$BOX/vars/LATE'
+EOF
+  chmod +x "$BOX/alice/.git/hooks/post-checkout"
+}
 
 # A commit somebody else's checkout pushed to the branch, which this clone does not have.
 setup_remote_ahead() {
@@ -79,6 +107,12 @@ setup_base_moved() { land_on_main src/other.txt 'unrelated work' 'feat: unrelate
 setup_flagged() {
   commit_file "$(here)" package-lock.json '{}' 'chore: lock a dependency'
   commit_file "$(here)" .vscode/settings.json '{}' 'chore: editor settings'
+  push_branch "$(here)"
+}
+
+# A flagged file whose name git quotes unless it is told not to.
+setup_flagged_non_ascii() {
+  commit_file "$(here)" 'é.key' 'not a key' 'chore: a key file'
   push_branch "$(here)"
 }
 
@@ -113,6 +147,11 @@ setup_merge_commit_unreadable() {
   gh_state '.fail["pr view"] = {message: "HTTP 502: Bad Gateway", after: "pr merge"}'
 }
 
+# gh opens the pull request, and cannot read it back.
+setup_pr_unreadable() {
+  gh_state '.fail["pr view"] = {message: "HTTP 502: Bad Gateway", after: "pr create"}'
+}
+
 # --------------------------------------------------------------------------- the pull request
 
 # Alice's open, mergeable pull request for the branch, with one passing check.
@@ -131,6 +170,7 @@ setup_pr_wrong_base()  { pr_set '.baseRefName = "release"'; }
 setup_pr_blocked()     { pr_set '.mergeStateStatus = "BLOCKED"'; }
 setup_pr_behind()      { pr_set '.mergeStateStatus = "BEHIND"'; }
 setup_pr_conflicting() { pr_set '.mergeable = "CONFLICTING"'; }
+setup_pr_quoted_title() { pr_set '.title = "feat: a \"token\" bucket"'; }
 setup_pr_closed()      { pr_set '.state = "CLOSED"'; }
 setup_pr_no_checks()   { pr_set '.statusCheckRollup = []'; }
 setup_pr_pending()     { pr_set '.statusCheckRollup += [{name: "slow", status: "IN_PROGRESS", conclusion: ""}]'; }

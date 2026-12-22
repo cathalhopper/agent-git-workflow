@@ -311,39 +311,17 @@ fi
 # ------------------------------------------------------------------ 8. lint
 
 step 'shellcheck'
-# Findings another change already fixes, as "path code": reported on every run, and not a
-# failure. Any other finding in the same file still is. Delete a line with its last finding.
-SHELLCHECK_PENDING='scripts/finish.sh SC2337'
-
 shell_files() {
   git ls-files '*.sh' '*.sh.example' '*.bats' tests/fakes | grep -v '\.cs$'
 }
 
 if ! command -v shellcheck >/dev/null 2>&1; then
   missing_tool 'shellcheck' 'shellcheck'
+elif shell_files | tr '\n' '\0' | xargs -0 shellcheck -x -S warning -f gcc > "$SCRATCH" 2>&1; then
+  record OK 'shellcheck' "$(shell_files | wc -l | tr -d ' ') files, no warnings"
 else
-  shell_files | tr '\n' '\0' | xargs -0 shellcheck -x -S warning -f gcc > "$SCRATCH" 2>&1 || true
-  found=''
-  pending=''
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    code=$(printf '%s' "$line" | sed -n 's/^.*\[\(SC[0-9]*\)\]$/\1/p')
-    case "
-$SHELLCHECK_PENDING
-" in
-      *"
-${line%%:*} $code
-"*) detail "pending: $line"; pending=yes ;;
-      *) detail "$line"; found=yes ;;
-    esac
-  done < "$SCRATCH"
-  if [ -n "$found" ]; then
-    record FAIL 'shellcheck' 'a shell file has a warning'
-  elif [ -n "$pending" ]; then
-    record OK 'shellcheck' 'no warnings but the pending ones listed above'
-  else
-    record OK 'shellcheck' "$(shell_files | wc -l | tr -d ' ') files, no warnings"
-  fi
+  sed 's/^/     /' "$SCRATCH"
+  record FAIL 'shellcheck' 'a shell file has a warning'
 fi
 
 step 'PSScriptAnalyzer'

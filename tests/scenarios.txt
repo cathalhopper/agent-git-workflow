@@ -25,6 +25,13 @@ clean                     | live | claimed                      | | 0 | same | |
 in-worktree               | live | claimed worktree             | | 0 | same | | worktree      |
 report-without-gh         | live | claimed no-gh                | | 0 | same | | no gh here |
 report-flags-files        | live | claimed flagged              | | 0 | same | | names the flagged paths above |
+report-behind             | live | claimed base-moved           | | 0 | same | | 1 behind origin/main; merge-tree predicts no conflicts |
+report-behind-conflict    | live | claimed conflict             | | 0 | same | | merge-tree predicts conflicts in: src/limits.txt |
+report-unpushed           | live | claimed unpushed             | | 0 | same | | 1 local commit(s) not on origin/feat/api-rate-limiting |
+report-other-prefix       | live | claimed only-other-prefix    | | 0 | same | | origin has no branch feat/api-rate-limiting |
+report-non-ascii          | live | claimed flagged-non-ascii    | | 0 | same | | é.key - credentials do not belong |
+second-remote-broken      | live | claimed broken-upstream      | | 0 | same | | git fetch could not update upstream |
+stop-on-stderr            | live | cloned                       | | 1 | same | you are on main | | stop-on-stderr
 dirty                     | live | claimed dirty                | | 1 | same | the working tree is not clean | notes.txt |
 dirty-worktree            | live | claimed worktree dirty       | | 1 | same | the working tree is not clean | notes.txt |
 on-main                   | live | cloned                       | | 1 | same | you are on main | |
@@ -51,6 +58,10 @@ pr-pushes-commits         | live | claimed unpushed             | --pr --testing
 pr-draft                  | live | claimed                      | --pr --draft --testing "ran the suite" | 0 | moved | | | pushed pr-draft
 pr-refreshes-body         | live | claimed pr unpushed          | --pr --testing "ran the suite" | 0 | moved | | already open | pushed pr-open
 pr-closed                 | live | claimed pr pr-closed         | --pr --testing "ran the suite" | 1 | same | a pull request already exists for this branch and its state is CLOSED | |
+pr-not-your-pr            | live | claimed pr pr-theirs unpushed | --pr --testing "ran the suite" | 1 | same | pull request #1 was opened by bob, not by you (alice) | |
+pr-unreadable             | live | claimed pr-unreadable        | --pr --testing "ran the suite" | 1 | moved | opened the pull request but could not read it back | Already done in this run | pushed pr-open
+pr-non-ascii              | live | claimed flagged-non-ascii    | --pr --testing "ran the suite" | 1 | same | some changed files need a decision before this opens a pull request | é.key |
+pr-non-ascii-acknowledged | live | claimed flagged-non-ascii    | --pr --testing "ran the suite" --acknowledge "é.key" | 0 | moved | | | pushed pr-open acknowledged-non-ascii
 pr-without-gh             | live | claimed unpushed no-gh       | --pr --testing "ran the suite" | 3 | moved | | title  feat: rate limiting on the public API | pushed pr-absent
 pr-in-the-cloud           | live | claimed unpushed cloud       | --pr --testing "ran the suite" | 3 | moved | | title  feat: rate limiting on the public API | pushed pr-absent
 
@@ -65,6 +76,7 @@ merge-draft               | live | claimed pr pr-draft          | --merge | 1 | 
 merge-closed              | live | claimed pr pr-closed         | --merge | 1 | same | pull request #1 is CLOSED, not OPEN | |
 merge-not-your-pr         | live | claimed pr pr-theirs         | --merge | 1 | same | pull request #1 was opened by bob, not by you (alice) | |
 merge-wrong-base          | live | claimed pr pr-wrong-base     | --merge | 1 | same | pull request #1 targets release, but this branch resolves to main | |
+merge-quoted-title        | live | claimed pr pr-quoted-title   | --merge | 1 | same | the title of pull request #1 cannot be used as the squash subject | |
 merge-conflicting         | live | claimed pr pr-conflicting    | --merge | 1 | same | GitHub reports pull request #1 has conflicts | |
 merge-blocked             | live | claimed pr pr-blocked        | --merge | 1 | same | GitHub reports the merge state as BLOCKED | |
 merge-behind              | live | claimed pr pr-behind         | --merge | 3 | same | | Not yet: pull request #1 is behind main |
@@ -96,6 +108,11 @@ cleanup-late-commit       | live | claimed pr landed unpushed   | --cleanup | 1 
 cleanup-late-push         | live | claimed pr landed remote-ahead | --cleanup | 1 | same | origin/feat/api-rate-limiting holds work that is not proven to be on origin/main | feat: refill the bucket | branch-kept
 cleanup-any-old-sha       | live | claimed old-commit           | --cleanup --sha {OLD} | 1 | same | the local branch feat/api-rate-limiting holds work that is not proven to be on origin/main | feat: add the token bucket | branch-kept
 cleanup-not-your-claim    | live | theirs old-commit            | --cleanup --sha {OLD} | 1 | same | you did not create this branch | Bob Example <bob@example.com> | branch-kept
+cleanup-late-revert       | live | claimed pr landed revert     | --cleanup | 1 | same | the local branch feat/api-rate-limiting holds work that is not proven to be on origin/main | revert: drop the token bucket | branch-kept
+cleanup-commit-during     | live | claimed pr landed commit-during-cleanup | --cleanup | 1 | moved | the local branch feat/api-rate-limiting moved while this was running | Already done in this run | late-commit-kept
+cleanup-landed-not-yours  | live | claimed pr landed as-bob     | --cleanup | 1 | same | you did not create this branch | Alice Example <alice@example.com> | branch-kept
+cleanup-auto-deleted      | live | claimed pr auto-delete landed | --cleanup | 0 | moved | | remote branch already gone | branch-gone main-current
+cleanup-other-prefix      | live | claimed pr landed only-other-prefix | --cleanup | 0 | moved | | remote branch already gone | branch-gone other-prefix-kept main-current
 cleanup-base-moved        | live | claimed pr landed base-moved | --cleanup | 0 | moved | | | branch-gone main-current base-work-kept
 cleanup-unknown-sha       | live | claimed pr                   | --cleanup --sha 0123abc | 1 | same | no commit in this repository is named 0123abc | | branch-kept
 cleanup-dirty             | live | claimed pr landed dirty      | --cleanup | 1 | same | the primary checkout is on feat/api-rate-limiting and has uncommitted changes | | branch-kept
@@ -106,11 +123,3 @@ old-git-report            | live,old-git | claimed                   | | 1 | sam
 old-git-pr                | live,old-git | claimed unpushed no-gh    | --pr --testing "ran the suite" | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
 old-git-merge             | live,old-git | claimed pr                | --merge | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
 old-git-cleanup           | live,old-git | claimed old-commit        | --cleanup --sha {OLD} | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | | branch-kept
-
-# ---- pending: fix/finish-edge-cases
-report-behind             | pending | claimed base-moved        | | 0 | same | | 1 behind origin/main; merge-tree predicts no conflicts |
-report-behind-conflict    | pending | claimed conflict          | | 0 | same | | merge-tree predicts conflicts in: src/limits.txt |
-report-unpushed           | pending | claimed unpushed          | | 0 | same | | 1 local commit(s) not on origin/feat/api-rate-limiting |
-second-remote-broken      | pending | claimed broken-upstream   | | 0 | same | | git fetch could not update upstream |
-pr-not-your-pr            | pending | claimed pr pr-theirs unpushed | --pr --testing "ran the suite" | 1 | same | pull request #1 was opened by bob, not by you (alice) | |
-stop-on-stderr            | pending,ps1 | cloned                | | 1 | same | you are on main | | stop-on-stderr

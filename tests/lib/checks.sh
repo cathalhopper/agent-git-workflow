@@ -59,6 +59,17 @@ check_branch_kept() {
   clone_has "refs/heads/$b" || echo "$b is gone from the clone"
 }
 check_local_branch_kept()  { clone_has "refs/heads/$(get_var BRANCH)" || echo 'the local branch is gone'; }
+# The commit setup_commit_during_cleanup made is still what the branch names.
+check_late_commit_kept() {
+  [ -n "$(get_var LATE)" ] || echo 'the hook never ran'
+  [ "$(git -C "$(get_var CLONE)" rev-parse -q --verify "refs/heads/$(get_var BRANCH)")" = "$(get_var LATE)" ] \
+    || echo 'the late commit is not on the branch'
+}
+check_other_prefix_kept() { origin_has "other/$(get_var BRANCH)" || echo 'other/<branch> is gone from origin'; }
+check_acknowledged_non_ascii() {
+  jq -r '.prs[-1].body' "$BOX/gh.json" | tr -d '\r' | grep 'Reviewed and intended: é.key' > /dev/null \
+    || echo 'the body does not name é.key'
+}
 check_remote_branch_gone() { ! origin_has "$(get_var BRANCH)" || echo 'the remote branch is still there'; }
 
 check_worktree_gone() {

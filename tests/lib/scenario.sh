@@ -52,13 +52,16 @@ old_git() {
 has_word() { case ",$1," in *",$2,"*) return 0 ;; *) return 1 ;; esac; }
 
 list() {
-  local shell="$1" other="ps1" id group rest last='' status all
+  local shell="$1" other="ps1" id group rest last='' status all n=0
   [ "$shell" = 'ps1' ] && other="sh"
   all=$(rows)
   while IFS=$'\t' read -r id group rest; do
     [ "$id" != "$last" ] || continue
     last="$id"
     if has_word "$group" old-git; then old_git || continue; else ! old_git || continue; fi
+    # TEST_SHARD=2/3 is every third scenario, starting at the second.
+    n=$((n + 1))
+    if [ -n "${TEST_SHARD:-}" ] && [ $(((n - ${TEST_SHARD%/*}) % ${TEST_SHARD#*/})) -ne 0 ]; then continue; fi
     status="live"
     if has_word "$group" pending; then
       # Named for the other shell alone, it is live in this one.

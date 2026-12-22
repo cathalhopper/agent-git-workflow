@@ -28,7 +28,7 @@ Invoke-Pester tests/finish.Tests.ps1 -Output Detailed -FullNameFilter '*cleanup*
 
 The PowerShell run uses bash to build and judge the repositories, on Windows the Git Bash that comes with git. It tests the PowerShell it runs in; `TEST_POWERSHELL` names another.
 
-A failure prints each expectation that did not hold, what the script said, and every call `gh` received. `TEST_KEEP=1` keeps the repositories and prints where they are. `TEST_SCRIPTS_DIR` tests another copy of `scripts/`.
+A failure prints each expectation that did not hold, what the script said, and every call `gh` received. `TEST_KEEP=1` keeps the repositories and prints where they are. `TEST_SCRIPTS_DIR` tests another copy of `scripts/`. `TEST_SHARD=1/3` runs every third scenario.
 
 Nothing here reaches GitHub, your git configuration or your `gh` login.
 
@@ -45,8 +45,6 @@ A row whose state is `same` proves more than its exit code. Every ref, working t
 A `pending` row states the behaviour the scripts are meant to have and do not. It runs every time and is reported as pending, with the reason, while it fails. Once it passes, the build fails until its group is changed to `live`. A pending row whose setup is broken fails the build.
 
 Never mark a row pending to get a build green. A live row that starts failing is a bug in the change, or a behaviour changed on purpose, and then the row changes with it.
-
-`SHELLCHECK_PENDING` in `.github/check.sh` is the same thing for lint findings another change fixes.
 
 ## What is where
 
