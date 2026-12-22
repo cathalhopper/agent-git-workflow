@@ -33,7 +33,7 @@ It is a short procedure: check the branch is genuinely finished and in scope, br
 
 **Run it with `scripts/finish.ps1` / `scripts/finish.sh`.** That is the sanctioned way to perform this procedure. A bare run reports and changes nothing; `-Pr`, `-Merge` and `-Cleanup` each do one stage. Read `finishing-work.md` section 0 before the first use.
 
-**The script is the safe path, not a bypass.** It enforces every rule below, and it has no override flag. If it stops, it stopped for a reason in section 9 — report it to the user and wait. Do not work around it by running the same operation by hand.
+**The script is the safe path, not a bypass.** It enforces every rule below, and it has no override flag. If it prints `Stop:`, it stopped for a reason in that document — report it to the user and wait. Never work around it by running the same operation by hand. The document's manual steps are only for a script that cannot run at all.
 
 The rules that matter most:
 

@@ -38,7 +38,7 @@
     under -DryRun, because every answer this script gives depends on it. Nothing else in
     this file mutates anything.
 
-      git fetch --all --prune
+      git fetch --prune <remote>                 origin, then every other remote
       git merge origin/<base>
       git merge --abort
       git push -u origin <branch>
@@ -52,7 +52,8 @@
       git worktree prune
       git branch -D <branch>
 
-    Proving that a branch landed also runs git merge-tree and git commit-tree. Both write
+    Proving that a branch landed also runs git merge-tree and git commit-tree, and the
+    bare run predicts a conflict with git merge-tree. Both write
     objects that no ref reaches, and move no ref, no index and no working tree.
 
     No command this script runs forces, rebases, resets or stashes. The words themselves
@@ -67,8 +68,8 @@
     anyone deciding it should be. An override flag on this script is therefore not an
     escape hatch used in emergencies; it is effectively always on from the moment the
     tool is trusted. Every stop in this script corresponds to a rule in section 9 of the
-    document. If one fires, the answer is to fix the branch, or to do it by hand and take
-    responsibility for it.
+    document. If one fires, the answer is to fix the branch, or to report the stop and
+    wait - never to do the same operation by hand.
 
     EXIT CODES
       0  the stage completed. For a bare run: the checks ran. That is not an approval
@@ -177,14 +178,27 @@ $ErrorActionPreference = 'Stop'
 
 # --------------------------------------------------------------------------- arguments
 
+# What ends a run without finishing it - a stop, a "not yet", a usage error - goes to
+# stderr, as it does in the bash twin, so that a caller can tell it from the report.
+# Written to the console stream directly: Write-Error would wrap every line in an error
+# record's own text, and Write-Host has no way to reach stderr.
+function Write-Err {
+    param([string]$Text = '', [string]$ForegroundColor = '')
+    if ($ForegroundColor -and -not [Console]::IsErrorRedirected) {
+        [Console]::ForegroundColor = $ForegroundColor
+        try { [Console]::Error.WriteLine($Text) } finally { [Console]::ResetColor() }
+    }
+    else { [Console]::Error.WriteLine($Text) }
+}
+
 $stages = @()
 if ($Pr)      { $stages += 'pr' }
 if ($Merge)   { $stages += 'merge' }
 if ($Cleanup) { $stages += 'cleanup' }
 
 if ($stages.Count -gt 1) {
-    Write-Host 'two stage flags given: only one of -Pr, -Merge, -Cleanup per run' -ForegroundColor Red
-    Write-Host 'each stage does one thing, so that what a run will do is knowable before it runs'
+    Write-Err 'two stage flags given: only one of -Pr, -Merge, -Cleanup per run' -ForegroundColor Red
+    Write-Err 'each stage does one thing, so that what a run will do is knowable before it runs'
     exit 2
 }
 
@@ -230,7 +244,7 @@ function Add-Note    { param([string]$Text) $script:NotesExtra += $Text }
 function Test-Declared {
     param([string]$Name)
     $script:DeclaredAsked += $Name
-    if ($script:Declared -contains $Name) {
+    if ($script:Declared -ccontains $Name) {
         $script:DeclaredUsed += $Name
         return $true
     }
@@ -241,37 +255,47 @@ function Test-Declared {
 # run already changed: a stop after a push that says nothing changed would be believed.
 function Stop-Now {
     param([string]$Reason, [string[]]$Detail = @())
-    Write-Host ''
-    Write-Host ("Stop: {0}" -f $Reason) -ForegroundColor Red
+    Write-Err ''
+    Write-Err ("Stop: {0}" -f $Reason) -ForegroundColor Red
     foreach ($d in $Detail) {
-        foreach ($line in ($d -split "`n")) { Write-Host ("       {0}" -f $line) }
+        foreach ($line in ($d -split "`n")) { Write-Err ("       {0}" -f $line) }
     }
-    Write-Host ''
+    Write-Err ''
     if ($script:Ran.Count -eq 0) {
-        Write-Host 'Nothing was changed.' -ForegroundColor DarkGray
+        Write-Err 'Nothing was changed.' -ForegroundColor DarkGray
     }
     else {
-        Write-Host 'Already done in this run, and not undone:' -ForegroundColor Yellow
-        foreach ($r in $script:Ran) { Write-Host ("  {0}" -f $r) }
+        Write-Err 'Already done in this run, and not undone:' -ForegroundColor Yellow
+        foreach ($r in $script:Ran) { Write-Err ("  {0}" -f $r) }
     }
-    Write-Host ("See docs/development/finishing-work.md section {0}" -f $script:CurSection) -ForegroundColor DarkGray
-    Write-Host ''
+    Write-Err ("See docs/development/finishing-work.md section {0}" -f $script:CurSection) -ForegroundColor DarkGray
+    Write-Err ''
     exit 1
 }
 
 # Not yet, rather than no. Exit 3 so a caller can tell "wait" from "stop".
 function Stop-RetryLater {
     param([string]$Reason, [string[]]$Detail = @())
-    Write-Host ''
-    Write-Host ("Not yet: {0}" -f $Reason) -ForegroundColor Yellow
+    Write-Err ''
+    Write-Err ("Not yet: {0}" -f $Reason) -ForegroundColor Yellow
     foreach ($d in $Detail) {
-        foreach ($line in ($d -split "`n")) { Write-Host ("         {0}" -f $line) }
+        foreach ($line in ($d -split "`n")) { Write-Err ("         {0}" -f $line) }
     }
-    Write-Host ''
+    Write-Err ''
     exit 3
 }
 
 # --------------------------------------------------------------------------- commands
+
+# $Value as one word PowerShell reads back unchanged: as it is where every character is
+# plain, and in single quotes otherwise. Every value a message puts on a command line goes
+# through it.
+function Format-ShellWord {
+    param([string]$Value)
+    if ($Value -cmatch '\A[A-Za-z0-9._/=:-]+\z') { return $Value }
+    # PowerShell reads the typographic quotes as quotes too, so each is doubled.
+    return "'" + ($Value -replace "(['\u2018\u2019\u201A\u201B])", '$1$1') + "'"
+}
 
 # THE ONLY PLACE IN THIS FILE THAT RUNS SOMETHING WHICH CHANGES STATE.
 # Search for 'Invoke-Mutating' and you have every mutation site in the script. Keep it
@@ -282,11 +306,9 @@ function Invoke-Mutating {
         [Parameter(Mandatory)][string[]]$Arguments
     )
 
-    # Quote anything with a space for display only. The real call passes every argument
-    # as a discrete word, so the quoting is never part of what git or gh receives.
-    $shown = ($Arguments | ForEach-Object {
-        if ($_ -match '[^A-Za-z0-9._/=:-]') { '"' + $_ + '"' } else { $_ }
-    }) -join ' '
+    # Quoted for display only. The real call passes every argument as a discrete word, so
+    # the quoting is never part of what git or gh receives.
+    $shown = ($Arguments | ForEach-Object { Format-ShellWord $_ }) -join ' '
 
     if ($DryRun) {
         Write-Host ("  [dry-run] {0} {1}" -f $Exe, $shown) -ForegroundColor DarkGray
@@ -331,17 +353,26 @@ function Get-GhOutput {
     @($Lines | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
 }
 
+# The line of stderr an error record carries. A blank line arrives as a record holding
+# nothing, whose ToString() is the exception's type name, so the line is read from
+# TargetObject where that is set and from the exception's message where it is not.
+function Get-StderrText {
+    param($Record)
+    if ($null -ne $Record.TargetObject) { return "$($Record.TargetObject)".Trim() }
+    $text = "$($Record.Exception.Message)".Trim()
+    if ($text -ceq 'System.Management.Automation.RemoteException') { return '' }
+    return $text
+}
+
 # The first line gh wrote to stderr, unless it only said there is no pull request - which
 # the caller reports in its own words. Anything else is the real reason, such as origin not
-# being a GitHub host, and hiding it would make the stop lie. A blank stderr line arrives
-# as an error record holding nothing, whose ToString() is the type name rather than the
-# line, so the line itself is read from TargetObject and the blank ones drop out with the
-# empties - as they do in Get-GitSaid, and as they do in the bash twin, which greps them
-# out before taking the first.
+# being a GitHub host, and hiding it would make the stop lie. Blank lines drop out, as they
+# do in Get-GitSaid, and as they do in the bash twin, which greps them out before taking
+# the first.
 function Get-GhError {
     param([object[]]$Lines)
     $first = @($Lines | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } |
-        ForEach-Object { if ($null -ne $_.TargetObject) { "$($_.TargetObject)".Trim() } else { "$_".Trim() } } |
+        ForEach-Object { Get-StderrText $_ } |
         Where-Object { $_ }) | Select-Object -First 1
     if (-not $first) { return '' }
     if ($first -match 'no pull requests found|no open pull requests') { return '' }
@@ -354,13 +385,8 @@ function Get-GhError {
 # against, because they are translated.
 function Get-GitSaid {
     param([object[]]$Lines)
-    # A blank stderr line arrives as an error record holding nothing, whose ToString() is
-    # the type name rather than the line. The line itself is TargetObject, so read that
-    # where it is there, and the blank ones drop out with the empties.
     @($Lines | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } |
-        ForEach-Object {
-            if ($null -ne $_.TargetObject) { "$($_.TargetObject)".Trim() } else { "$_".Trim() }
-        } | Where-Object { $_ } | Select-Object -First 10)
+        ForEach-Object { Get-StderrText $_ } | Where-Object { $_ } | Select-Object -First 10)
 }
 
 # Prefixes what git said for a stop's detail lines, and is empty when git said nothing.
@@ -371,52 +397,43 @@ function Format-GitSaid {
 }
 
 # The fetch is the one mutating command -DryRun still performs; the header says why.
-# `git fetch --all --prune` exits non-zero when ANY remote fails, so a fork whose upstream
-# no longer resolves fails it while origin fetched perfectly. Which of those happened is
-# read from the remotes themselves with a read-only `git ls-remote`, never from git's
-# message. $Phrase ends the headline, and is empty everywhere but after the merge.
+# origin is the only remote anything here reads, so origin is the only one whose failure
+# stops the run. Every other remote is fetched too and a failure there is a warning: a fork
+# whose upstream no longer resolves has nothing to do with this branch. Why origin failed is
+# read from origin with a read-only `git ls-remote`, never from git's message. $Phrase ends
+# the headline, and is empty everywhere but after the merge.
 function Invoke-FetchAll {
     param([string]$Phrase = '')
 
-    Write-Host '  + git fetch --all --prune' -ForegroundColor DarkGray
-    $out = @(Invoke-Quiet { git fetch --all --prune 2>&1 })
-    if ($LASTEXITCODE -eq 0) { return }
-    $fetchSaid = Get-GitSaid $out
-
-    $originOut = @(Invoke-Quiet { git ls-remote --heads origin 2>&1 })
+    Write-Host '  + git fetch --prune origin' -ForegroundColor DarkGray
+    $out = @(Invoke-Quiet { git fetch --prune origin 2>&1 })
     if ($LASTEXITCODE -ne 0) {
-        Stop-Now "git fetch could not reach origin$Phrase" ((Format-GitSaid (Get-GitSaid $originOut)) + @(
-            'your view of the remote is stale, so every check that reads it would be answering',
-            'from old information. Fix the connection and re-run - do not proceed on this'))
-    }
+        $fetchSaid = Get-GitSaid $out
 
-    $failed = @()
-    $said = @()
-    foreach ($name in @(git remote)) {
-        if (-not $name -or $name -eq 'origin') { continue }
-        if (-not (Test-SafeRef $name)) { continue }
-        $probe = @(Invoke-Quiet { git ls-remote --heads $name 2>&1 })
+        $originOut = @(Invoke-Quiet { git ls-remote --heads origin 2>&1 })
         if ($LASTEXITCODE -ne 0) {
-            $failed += $name
-            if ($said.Count -eq 0) { $said = Get-GitSaid $probe }
+            Stop-Now "git fetch could not reach origin$Phrase" ((Format-GitSaid (Get-GitSaid $originOut)) + @(
+                'your view of the remote is stale, so every check that reads it would be answering',
+                'from old information. Fix the connection and re-run - do not proceed on this'))
         }
+
+        Stop-Now "git fetch --prune origin failed$Phrase" ((Format-GitSaid $fetchSaid) + @(
+            'origin answers, so the connection is not what failed. Act on what git said, then',
+            're-run - the refs every check below reads are the ones this fetch could not update'))
     }
 
-    if ($failed.Count -gt 0) {
-        Stop-Now ("git fetch failed on {0}, not on origin{1}" -f ($failed -join ', '), $Phrase) `
-            ((Format-GitSaid $said) + @(
-            'origin answers, so origin is not what failed. This repository has a remote that',
-            'does not resolve - a fork keeps its upstream here - and one failed remote is enough',
-            'to fail the whole fetch. Fix that remote or remove it, then re-run:',
-            '',
-            '  git remote -v',
-            '  git remote remove <name>'))
+    foreach ($name in @(git remote)) {
+        if (-not $name -or $name -ceq 'origin') { continue }
+        if (-not (Test-SafeRef $name)) { continue }
+        # The setting that keeps a remote out of `git fetch --all` keeps it out of this.
+        $skip = (Invoke-Quiet { git config --type=bool --get "remote.$name.skipFetchAll" 2>$null }) | Select-Object -First 1
+        if ($skip -eq 'true') { continue }
+        Write-Host "  + git fetch --prune $name" -ForegroundColor DarkGray
+        $out = @(Invoke-Quiet { git fetch --prune $name 2>&1 })
+        if ($LASTEXITCODE -eq 0) { continue }
+        Write-Action "warning       git fetch could not update $name. Nothing here reads it, so the run goes on"
+        foreach ($line in (Get-GitSaid $out)) { Write-Fine "              $line" }
     }
-
-    Stop-Now "git fetch --all --prune failed$Phrase" ((Format-GitSaid $fetchSaid) + @(
-        'origin answers, and so does every other remote here, so the connection is not what',
-        'failed. Act on what git said, then re-run - the refs every check below reads are the',
-        'ones this fetch could not update'))
 }
 
 # Refs and SHAs are validated before they are ever handed to git. No git subcommand or
@@ -427,7 +444,7 @@ function Test-SafeRef {
     if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
     if ($Value.StartsWith('-')) { return $false }
     if ($Value -like '*..*') { return $false }
-    return ($Value -match '^[A-Za-z0-9._/-]+$')
+    return ($Value -cmatch '\A[A-Za-z0-9._/-]+\z')
 }
 
 function Test-SafeTitle {
@@ -568,7 +585,7 @@ function Get-WorktreeForBranch {
     $path = ''
     foreach ($line in @(git worktree list --porcelain)) {
         if ($line -like 'worktree *') { $path = $line.Substring(9) }
-        elseif ($line -eq $want) { return $path }
+        elseif ($line -ceq $want) { return $path }
     }
     return ''
 }
@@ -601,7 +618,7 @@ function Test-RemoteRef {
 function Resolve-Base {
     if ($Base) {
         if (-not (Test-SafeRef $Base)) {
-            Write-Host "-Base is not a valid branch name: $Base" -ForegroundColor Red
+            Write-Err "-Base is not a valid branch name: $Base" -ForegroundColor Red
             exit 2
         }
         if (-not (Test-RemoteRef $Base)) {
@@ -614,7 +631,7 @@ function Resolve-Base {
 
     if ($script:DefaultBase) {
         if (-not (Test-SafeRef $script:DefaultBase)) {
-            Write-Host "workflow.conf: DEFAULT_BASE is not a valid branch name: $($script:DefaultBase)" -ForegroundColor Red
+            Write-Err "workflow.conf: DEFAULT_BASE is not a valid branch name: $($script:DefaultBase)" -ForegroundColor Red
             exit 2
         }
         $default = $script:DefaultBase
@@ -650,7 +667,7 @@ function Resolve-Base {
     $candidates = @()
     foreach ($alt in (Get-ConfigItems $script:AltBases)) {
         if (-not (Test-SafeRef $alt)) {
-            Write-Host "workflow.conf: ALT_BASES holds an invalid branch name: $alt" -ForegroundColor Red
+            Write-Err "workflow.conf: ALT_BASES holds an invalid branch name: $alt" -ForegroundColor Red
             exit 2
         }
         if (-not (Test-RemoteRef $alt)) { continue }
@@ -724,9 +741,9 @@ function Resolve-Base {
 # resolved base, the configured default, or any alternate base.
 function Test-BaseBranch {
     param([string]$Name)
-    if ($Name -in @('main', 'master', $script:BaseName)) { return $true }
-    if ($script:DefaultBase -and $Name -eq $script:DefaultBase) { return $true }
-    if ((Get-LongLivedBranches) -contains $Name) { return $true }
+    if ($Name -cin @('main', 'master', $script:BaseName)) { return $true }
+    if ($script:DefaultBase -and $Name -ceq $script:DefaultBase) { return $true }
+    if ((Get-LongLivedBranches) -ccontains $Name) { return $true }
     return $false
 }
 
@@ -745,7 +762,7 @@ function Get-LongLivedBranches {
 function Test-CutFrom {
     if ($script:BaseWhy -eq 'given with -Base') { return }
     foreach ($other in (Get-LongLivedBranches)) {
-        if ($other -eq $script:BaseName) { continue }
+        if ($other -ceq $script:BaseName) { continue }
         if (-not (Test-RemoteRef $other)) { continue }
         $fork = (Invoke-Quiet { git merge-base $script:BaseFrom "refs/remotes/origin/$other" 2>$null }) | Select-Object -First 1
         if ($LASTEXITCODE -ne 0 -or -not $fork) { continue }
@@ -757,7 +774,7 @@ function Test-CutFrom {
             "carries commits of origin/$other that origin/$b does not have. Section 3 would",
             "merge origin/$b into it, and its pull request would land all of it on $b.",
             '',
-            "If it belongs on $other, say so:  .\scripts\finish.ps1 -Base $other ...",
+            "If it belongs on $other, say so:  .\scripts\finish.ps1 -Base $(Format-ShellWord $other) ...",
             "or give such branches a prefix that BASE_BY_PREFIX in scripts/workflow.conf maps to $other.",
             "If it belongs on $b, it was cut from the wrong branch: tell the user and wait")
     }
@@ -781,7 +798,7 @@ function Get-ClaimField {
     $buffer  = ''
     foreach ($line in ($script:ClaimBody -split "`n")) {
         $line = $line.TrimEnd("`r")
-        if (-not $inBlock -and $line -like "${Name}:*") {
+        if (-not $inBlock -and $line -clike "${Name}:*") {
             $inBlock = $true
             $buffer = ($line -replace "^${Name}:\s*", '')
             continue
@@ -820,12 +837,12 @@ function Import-WorkflowConfig {
         if ($line -eq '' -or $line.StartsWith('#')) { continue }
         $eq = $line.IndexOf('=')
         if ($eq -lt 1) {
-            Write-Host "workflow.conf: not a KEY=value line: $line" -ForegroundColor Red
+            Write-Err "workflow.conf: not a KEY=value line: $line" -ForegroundColor Red
             exit 2
         }
         $key   = $line.Substring(0, $eq)
         $value = $line.Substring($eq + 1)
-        switch ($key) {
+        switch -CaseSensitive ($key) {
             'PROJECT_NAME'          { if ($value) { $script:ProjectName = $value } }
             'DEFAULT_BASE'          { $script:DefaultBase = $value }
             'ALT_BASES'             { $script:AltBases = $value }
@@ -838,29 +855,62 @@ function Import-WorkflowConfig {
             'SCAFFOLDING_PATTERN'   { $script:ScaffoldingPattern = $value }
             'LARGE_DIFF_LINES'      { if ($value) { $script:LargeDiffLines = $value } }
             default {
-                Write-Host "workflow.conf: unknown key '$key'" -ForegroundColor Red
+                Write-Err "workflow.conf: unknown key '$key'" -ForegroundColor Red
                 exit 2
             }
         }
     }
 
     if ("$($script:LargeDiffLines)" -notmatch '^[0-9]+$') {
-        Write-Host 'workflow.conf: LARGE_DIFF_LINES must be a whole number' -ForegroundColor Red
+        Write-Err 'workflow.conf: LARGE_DIFF_LINES must be a whole number' -ForegroundColor Red
         exit 2
     }
     $script:LargeDiffLines = [int]$script:LargeDiffLines
 
+    Import-ScaffoldingPattern
+
     foreach ($pair in (Get-ConfigItems $script:BaseByPrefix)) {
         if ($pair -notmatch '^[^:]+:[^:]+$') {
-            Write-Host "workflow.conf: BASE_BY_PREFIX entries are prefix:base, not '$pair'" -ForegroundColor Red
+            Write-Err "workflow.conf: BASE_BY_PREFIX entries are prefix:base, not '$pair'" -ForegroundColor Red
             exit 2
         }
         $parts = $pair -split ':'
         if (-not (Test-SafeRef $parts[0]) -or -not (Test-SafeRef $parts[1])) {
-            Write-Host "workflow.conf: BASE_BY_PREFIX holds an invalid branch name: $pair" -ForegroundColor Red
+            Write-Err "workflow.conf: BASE_BY_PREFIX holds an invalid branch name: $pair" -ForegroundColor Red
             exit 2
         }
     }
+}
+
+# SCAFFOLDING_PATTERN is read by .NET here and by grep -E in the bash twin. A pattern the
+# two read differently, or one that is not valid, is refused, and the POSIX classes .NET
+# does not have are spelled out. scripts/workflow.conf states what a pattern may hold.
+function Import-ScaffoldingPattern {
+    $given = $script:ScaffoldingPattern
+    if (-not $given) { return }
+    $bare = $given -replace '\\[^A-Za-z0-9]', ''
+    if ($bare.Contains('\') -or $bare.Contains('(?')) {
+        Write-Err 'workflow.conf: SCAFFOLDING_PATTERN holds \ before a letter or digit, or (?, which bash and PowerShell read differently' -ForegroundColor Red
+        exit 2
+    }
+
+    $net = $given
+    $classes = @{
+        '[:space:]' = ' \t\r\n\f\v'; '[:blank:]' = ' \t'; '[:digit:]' = '0-9'; '[:xdigit:]' = '0-9A-Fa-f'
+        '[:alpha:]' = 'A-Za-z'; '[:alnum:]' = 'A-Za-z0-9'; '[:upper:]' = 'A-Z'; '[:lower:]' = 'a-z'
+        '[:punct:]' = '!-/:-@\[-\x60{-~'; '[:graph:]' = '!-~'; '[:print:]' = ' -~'; '[:cntrl:]' = '\x00-\x1f\x7f'
+    }
+    foreach ($class in $classes.Keys) { $net = $net.Replace($class, $classes[$class]) }
+
+    $valid = $net -notmatch '\[:[a-z]+:\]'
+    if ($valid) {
+        try { [void][regex]::IsMatch('', $net) } catch { $valid = $false }
+    }
+    if (-not $valid) {
+        Write-Err "workflow.conf: SCAFFOLDING_PATTERN is not a valid extended regular expression: $given" -ForegroundColor Red
+        exit 2
+    }
+    $script:ScaffoldingPattern = $net
 }
 
 # The BASE_BY_PREFIX pairs, as objects with a Prefix and a Base.
@@ -881,15 +931,15 @@ function Get-ConfigItems {
 function Test-Declarations {
     if ($script:Declared.Count -eq 0) { return }
     foreach ($item in $script:Declared) {
-        if ($script:DeclaredAsked -contains $item) { continue }
-        Write-Host "-Declare names something no scan asked for: $item" -ForegroundColor Red
-        Write-Host 'it can only declare what a scan stopped on this run, so that it cannot be used'
-        Write-Host 'to pre-authorise anything.'
+        if ($script:DeclaredAsked -ccontains $item) { continue }
+        Write-Err "-Declare names something no scan asked for: $item" -ForegroundColor Red
+        Write-Err 'it can only declare what a scan stopped on this run, so that it cannot be used'
+        Write-Err 'to pre-authorise anything.'
         if ($script:DeclaredAsked.Count -gt 0) {
-            Write-Host 'Asked for this run:'
-            foreach ($a in $script:DeclaredAsked) { Write-Host "  $a" }
+            Write-Err 'Asked for this run:'
+            foreach ($a in $script:DeclaredAsked) { Write-Err "  $a" }
         } else {
-            Write-Host 'Nothing asked for a declaration this run.'
+            Write-Err 'Nothing asked for a declaration this run.'
         }
         exit 2
     }
@@ -908,7 +958,6 @@ $script:CapGh                = 0
 $script:EnvTier              = 'workstation-incomplete'
 $script:EnvLabel             = 'workstation without a usable gh'
 $script:EnvRoute             = ''
-$script:CapRemoteBranchDel   = 1
 
 function Import-Capabilities {
     if ($script:CapsLoaded) { return }
@@ -920,7 +969,6 @@ function Import-Capabilities {
         $script:EnvTier            = $EnvTier
         $script:EnvLabel           = $EnvLabel
         $script:EnvRoute           = $EnvRoute
-        $script:CapRemoteBranchDel = $CapRemoteBranchDelete
     }
     else {
         # The probe improves the message; it is never a precondition for the script. A
@@ -944,9 +992,8 @@ gh is not installed, or is installed but not authenticated.
     $script:CapsLoaded = $true
 }
 
-# The gh gate. This was two unconditional stops, which is why a cloud session got told to
-# install a tool it cannot install and then had to discover the rest of the wall by
-# hitting it. The stop now depends on what this session can do and on which stage needs it.
+# The gh gate. Whether it stops depends on what this session can do and on which stage
+# needs it: a session with no use for an install instruction is not given one.
 #
 # This grants nothing. -Pr stops short of opening the pull request, and -Merge cannot
 # proceed without a route to GitHub; both name the route that exists here.
@@ -1030,8 +1077,8 @@ function Invoke-Preflight {
     $script:CurSection = 1
     Write-Head 'Preflight'
 
-    $remotes = @(git remote)
-    if ($remotes -notcontains 'origin') {
+    Invoke-Quiet { git remote get-url origin *> $null }
+    if ($LASTEXITCODE -ne 0) {
         Stop-Now 'there is no remote called origin' @(
             'this script talks to origin by name, as the whole document does')
     }
@@ -1061,7 +1108,7 @@ function Invoke-Preflight {
             'straight to a base branch is the answer')
     }
 
-    $dirty = @(git status --porcelain)
+    $dirty = @(Invoke-PathCommand { git -c core.quotePath=false status --porcelain })
     if ($dirty.Count -gt 0) {
         Stop-Now 'the working tree is not clean' @(
             'uncommitted work exists in exactly one place, so this script will not stash it,',
@@ -1089,7 +1136,7 @@ function Invoke-Preflight {
     $script:ScopeText = if ($Scope) { $Scope } else { Get-ClaimField 'Scope' }
     $script:ClaimTouches = Get-ClaimField 'Touches'
 
-    if ($script:ClaimSubject -notlike 'claim:*' -and -not $script:ScopeText) {
+    if ($script:ClaimSubject -cnotlike 'claim:*' -and -not $script:ScopeText) {
         Stop-Now 'the first commit on this branch is not a claim commit' @(
             "its subject is: $($script:ClaimSubject)",
             'starting-new-work.md section 4.4 says the first commit off the base branch',
@@ -1147,14 +1194,35 @@ function Invoke-Preflight {
 $script:HasCi       = $false
 $script:HasBuild    = @()
 
+# Runs a git command that prints paths, and returns its output as strings. git writes a
+# path as UTF-8, and Windows PowerShell 5.1 reads a native command in the console's code
+# page, where the path that comes back is not the one on disk or the one -Acknowledge gives.
+function Invoke-PathCommand {
+    param([Parameter(Mandatory)][scriptblock]$Command)
+    $was = $null
+    try { $was = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { $was = $null }
+    try { Invoke-Quiet $Command }
+    finally { if ($null -ne $was) { [Console]::OutputEncoding = $was } }
+}
+
+# The paths `git diff --name-only` names for the arguments given. Asked for with -z, because
+# git otherwise puts quotes round a path holding a byte outside ASCII, and
+# "caf\303\251.key" ends in a quote rather than in .key: every pattern misses it.
+function Get-DiffPaths {
+    param([string[]]$Arguments)
+    $raw = @(Invoke-PathCommand { git diff --name-only -z @Arguments }) -join "`n"
+    return @($raw -split "[`0`n]" | Where-Object { $_ })
+}
+
 # Returns one object per added line in the diff: Path, Line, Content.
 function Get-AddedLines {
     $file = ''
     $ln   = 0
     $out  = New-Object System.Collections.ArrayList
-    foreach ($raw in @(git diff "origin/$($script:BaseName)...HEAD" -U0)) {
+    foreach ($raw in @(Invoke-PathCommand { git -c core.quotePath=false diff "origin/$($script:BaseName)...HEAD" -U0 })) {
         if ($raw -like '+++ *') {
-            $file = $raw -replace '^\+\+\+ b/', ''
+            # git ends the path of a file whose name holds a space with a tab.
+            $file = $raw -creplace '^\+\+\+ b/', '' -replace '\t$', ''
             continue
         }
         if ($raw -like '@@ *') {
@@ -1194,18 +1262,31 @@ function Test-GoverningPath {
     return $false
 }
 
+# True when $Path is a name credentials are kept under, and when it is one an editor or an
+# operating system writes. In any case: a file called ID_RSA or prod.PEM holds what id_rsa
+# and prod.pem do. The names workflow.conf lists are the project's own and match exactly.
+function Test-CredentialPath {
+    param([string]$Path)
+    return [regex]::IsMatch($Path, '(^|/)\.env($|\.)|\.pem$|\.key$|(^|/)id_rsa|\.p12$|\.pfx$', 'IgnoreCase, CultureInvariant')
+}
+
+function Test-EditorPath {
+    param([string]$Path)
+    return [regex]::IsMatch($Path, '^\.vscode/|^\.idea/|\.swp$|(^|/)\.DS_Store$|(^|/)Thumbs\.db$', 'IgnoreCase, CultureInvariant')
+}
+
 function Invoke-PathScan {
-    $added   = @(git diff --name-only --diff-filter=A "origin/$($script:BaseName)...HEAD")
-    $changed = @(git diff --name-only "origin/$($script:BaseName)...HEAD")
+    $added   = @(Get-DiffPaths '--diff-filter=A', "origin/$($script:BaseName)...HEAD")
+    $changed = @(Get-DiffPaths "origin/$($script:BaseName)...HEAD")
 
     foreach ($path in $changed) {
         if (-not $path) { continue }
-        if ($path -match '(^|/)\.env($|\.)|\.pem$|\.key$|(^|/)id_rsa|\.p12$|\.pfx$') {
+        if (Test-CredentialPath $path) {
             Add-Finding 'credentials' "$path - credentials do not belong in the repository"
             Add-Flagged $path
             continue
         }
-        if ($path -match '^\.vscode/|^\.idea/|\.swp$|(^|/)\.DS_Store$|(^|/)Thumbs\.db$') {
+        if (Test-EditorPath $path) {
             Add-Finding 'editor or OS' "$path - personal config, not a project change"
             Add-Flagged $path
             continue
@@ -1317,6 +1398,46 @@ function Test-BuildSystem {
     if (Test-Path -LiteralPath (Join-Path $script:Root '.github/workflows')) { $script:HasCi = $true }
 }
 
+# Where the branch stands against origin: how far behind its base it is, what
+# `git merge-tree` predicts a merge would conflict in, and which commits exist only here.
+# Findings, never stops, and only on the bare run: -Pr merges the base in and pushes. The
+# prediction writes its result to the object store and touches no ref, index or file.
+function Invoke-BranchStateScan {
+    $baseRef = "origin/$($script:BaseName)"
+    $behind = [int]((git rev-list --count "HEAD..$baseRef") | Select-Object -First 1)
+    if ($behind -gt 0) {
+        # 0 is a clean merge and 1 is a conflict. Anything else is no answer at all, which is
+        # what histories with nothing in common give.
+        $out = @(Invoke-PathCommand { git merge-tree --write-tree --name-only --no-messages -z HEAD $baseRef 2>&1 })
+        $rc = $LASTEXITCODE
+        if ($rc -eq 0) {
+            Add-Finding 'behind the base' "$behind behind $baseRef; merge-tree predicts no conflicts"
+        }
+        elseif ($rc -eq 1) {
+            # The first line is the tree. Every line after it is a conflicted path.
+            $files = @((@(Get-GhOutput $out) -join "`n") -split "[`0`n]" | Select-Object -Skip 1 | Where-Object { $_ }) -join ', '
+            if (-not $files) { $files = '(git names no file)' }
+            Add-Finding 'behind the base' "$behind behind $baseRef; merge-tree predicts conflicts in: $files"
+        }
+        else {
+            Add-Finding 'behind the base' "$behind behind $baseRef; git merge-tree could not say whether it conflicts"
+            foreach ($line in @(Get-GitSaid $out | Select-Object -First 3)) { Write-Fine "                   $line" }
+        }
+    }
+
+    $name = $script:BranchName
+    if (Test-RemoteRef $name) {
+        $unpushed = [int]((git rev-list --count "refs/remotes/origin/$name..HEAD") | Select-Object -First 1)
+        if ($unpushed -gt 0) { Add-Finding 'not pushed' "$unpushed local commit(s) not on origin/$name" }
+    }
+    elseif ((Get-RemoteBranchState $name) -eq 'gone') {
+        Add-Finding 'not pushed' "origin has no branch $name, so its $($script:Commits) commit(s) are only here"
+    }
+    else {
+        Add-Finding 'not pushed' "origin/$name is not fetched here, so what is not pushed is unknown"
+    }
+}
+
 function Invoke-FinishedChecks {
     $script:CurSection = 2
     Write-Head 'Evidence for you to judge - not a verdict'
@@ -1326,7 +1447,7 @@ function Invoke-FinishedChecks {
     Write-Host ''
 
     Write-Plain 'Files actually changed:'
-    foreach ($line in @(git diff --stat "origin/$($script:BaseName)...HEAD")) { Write-Host ("    {0}" -f $line) }
+    foreach ($line in @(Invoke-PathCommand { git -c core.quotePath=false diff --stat "origin/$($script:BaseName)...HEAD" })) { Write-Host ("    {0}" -f $line) }
     Write-Host ''
 
     # Claim Touches versus reality. The difference between the two is often the most
@@ -1337,6 +1458,7 @@ function Invoke-FinishedChecks {
         Add-Finding 'no Touches' 'the claim commit has no Touches: field to compare against'
     }
 
+    if ($script:Stage -eq 'report') { Invoke-BranchStateScan }
     Invoke-PathScan
     Invoke-ScaffoldingScan
     Invoke-SecretScan
@@ -1380,25 +1502,28 @@ function Test-Acknowledgements {
         foreach ($item in ($Acknowledge -split ',')) {
             $item = $item.Trim()
             if (-not $item) { continue }
-            if ($script:Flagged -notcontains $item) {
-                Write-Host "-Acknowledge names a path this run did not flag: $item" -ForegroundColor Red
-                Write-Host 'it can only acknowledge findings that actually appeared, so that it cannot be'
-                Write-Host 'used to pre-authorise anything. Flagged this run:'
-                foreach ($f in $script:Flagged) { Write-Host "  $f" }
+            if ($script:Flagged -cnotcontains $item) {
+                Write-Err "-Acknowledge names a path this run did not flag: $item" -ForegroundColor Red
+                Write-Err 'it can only acknowledge findings that actually appeared, so that it cannot be'
+                Write-Err 'used to pre-authorise anything. Flagged this run:'
+                foreach ($f in $script:Flagged) { Write-Err "  $f" }
                 exit 2
             }
             $script:Acknowledged += $item
         }
     }
 
-    $unacked = @($script:Flagged | Where-Object { $script:Acknowledged -notcontains $_ } | Select-Object -Unique)
+    $unacked = @($script:Flagged | Where-Object { $script:Acknowledged -cnotcontains $_ } | Select-Object -Unique)
     if ($unacked.Count -gt 0) {
         Stop-Now 'some changed files need a decision before this opens a pull request' @(
-            'these were flagged above. Look at each one, and if it belongs in the branch, say so:',
+            'these were flagged above:',
             '',
             (($unacked | ForEach-Object { "  $_" }) -join "`n"),
             '',
-            ('  .\scripts\finish.ps1 -Pr -Testing "{0}" -Acknowledge "{1}"' -f $Testing, ($unacked -join ',')),
+            'Name each one you have looked at and mean to include, comma-separated, on the same',
+            '-Pr run:',
+            '',
+            '  -Acknowledge "<path,...>"',
             '',
             'What you acknowledge goes into the pull request body, where a reviewer sees it')
     }
@@ -1436,18 +1561,18 @@ function Update-FromBase {
     # exit code alone does not say a merge conflicted: a hook that refuses it, histories with
     # nothing in common, a merge driver and local changes the merge would overwrite all fail
     # with no file conflicted. This list is what tells the two apart.
-    $conflicted = @(git diff --name-only --diff-filter=U | Where-Object { $_ })
+    $conflicted = @(Get-DiffPaths '--diff-filter=U')
 
     if ($conflicted.Count -gt 0) {
-        Write-Host ''
-        Write-Host 'Conflicts:' -ForegroundColor Red
+        Write-Err ''
+        Write-Err 'Conflicts:' -ForegroundColor Red
         foreach ($path in $conflicted) {
             if (Test-BinaryAttr $path) {
-                Write-Host ("  {0,-50} binary - these do not merge, one side wins" -f $path)
+                Write-Err ("  {0,-50} binary - these do not merge, one side wins" -f $path)
             } else {
                 $who = (git log -1 --format=%an "origin/$($script:BaseName)" -- $path) | Select-Object -First 1
                 if (-not $who) { $who = 'unknown' }
-                Write-Host ("  {0,-50} other side last written by {1}" -f $path, $who)
+                Write-Err ("  {0,-50} other side last written by {1}" -f $path, $who)
             }
         }
     }
@@ -1514,7 +1639,7 @@ function Get-PrType {
 function Build-PrTitle {
     if ($Title) {
         if (-not (Test-SafeTitle $Title)) {
-            Write-Host '-Title must not contain a double quote or a newline' -ForegroundColor Red
+            Write-Err '-Title must not contain a double quote or a newline' -ForegroundColor Red
             exit 2
         }
         $script:PrTitle = $Title
@@ -1522,7 +1647,7 @@ function Build-PrTitle {
     }
 
     $type    = Get-PrType
-    $outcome = $script:ClaimSubject -replace '^claim:\s*', ''
+    $outcome = $script:ClaimSubject -creplace '^claim: *', ''
 
     if (-not $type) {
         Add-Finding 'branch name' "$($script:BranchName) does not start with a type from workflow.conf ($($script:BranchTypes))"
@@ -1539,7 +1664,7 @@ function Build-PrTitle {
 }
 
 function Build-PrBody {
-    $touches   = (@(git diff --name-only "origin/$($script:BaseName)...HEAD")) -join ', '
+    $touches   = (@(Get-DiffPaths "origin/$($script:BaseName)...HEAD")) -join ', '
     $shortstat = (git diff --shortstat "origin/$($script:BaseName)...HEAD") | Select-Object -First 1
 
     $plus = 0; $minus = 0
@@ -1573,45 +1698,76 @@ function Build-PrBody {
     return $lines
 }
 
-function New-PullRequest {
-    $script:CurSection = 4
-    Write-Head 'Opening the pull request'
+# Reads the pull request this branch already has into $script:PrNumber and $script:PrUrl,
+# and leaves both empty when there is none. Stops on one this run may not touch: opened by
+# someone else, or no longer open. Called before the branch is updated and pushed, so that
+# such a stop changes nothing, and again where the answer is acted on.
+function Read-ExistingPr {
+    $script:PrNumber = ''
+    $script:PrUrl    = ''
+    if ($script:CapGh -ne 1) { return }
 
     # @tsv, not a hand-built "\(.a)`t\(.b)" string: inside single quotes PowerShell does
     # not interpret backtick escapes, so the tab would reach jq as a literal backtick-t
     # and the whole expression would fail - leaving the script about to open a duplicate
     # pull request.
-    $existing = $null
-    if ($script:CapGh -eq 1) {
-        $existing = (Invoke-Quiet { gh pr view $script:BranchName --json number,state,url --jq '[.number,.state,.url]|@tsv' 2>$null }) | Select-Object -First 1
+    $existing = @(Invoke-Quiet { gh pr view $script:BranchName --json number,state,url,author --jq '[.number,.state,.url,.author.login]|@tsv' 2>$null })
+    if ($LASTEXITCODE -ne 0 -or $existing.Count -eq 0 -or -not $existing[0]) { return }
+
+    $stageSection = $script:CurSection
+    $script:CurSection = 4
+    $parts  = "$($existing[0])" -split "`t"
+    $author = if ($parts.Count -gt 3) { $parts[3] } else { '' }
+    $script:PrNumber = $parts[0]
+    $script:PrUrl    = $parts[2]
+
+    if ($parts[1] -ceq 'MERGED') {
+        Stop-Now 'a pull request already exists for this branch and its state is MERGED' @(
+            $script:PrUrl,
+            'the work landed, so what is left is the cleanup:',
+            "  .\scripts\finish.ps1 -Cleanup -Branch $(Format-ShellWord $script:BranchName)")
     }
-    if ($script:CapGh -eq 1 -and $LASTEXITCODE -eq 0 -and $existing) {
-        $parts = $existing -split "`t"
-        $script:PrNumber = $parts[0]
-        $script:PrUrl    = $parts[2]
-        if ($parts[1] -eq 'OPEN') {
-            # Refresh the body rather than leaving it as it was. Touches and the diff
-            # counts are computed from the branch, so after another commit the old body
-            # is quietly wrong - and a stale Touches line is exactly what section 4 says
-            # the body exists to get right.
-            if (-not $script:PrTitle) { Build-PrTitle }
-            [void](Build-PrBody)
-            $rc = Invoke-Mutating 'gh' @('pr', 'edit', $script:PrNumber, '--body-file', $script:BodyFile)
-            if ($rc -ne 0) { Stop-Now "gh pr edit failed for pull request #$($script:PrNumber)" }
-            # Invoke-Mutating returns success under -DryRun without running anything, so
-            # this reports the push and the refresh only where they happened.
-            if ($DryRun) {
-                Write-Fine "pull request #$($script:PrNumber) is already open - not updated (dry run)"
-                Write-Fine 'a real run pushes the branch and refreshes its body'
-            } else {
-                Write-Good "pull request #$($script:PrNumber) already open - pushed the update and refreshed its body"
-            }
-            Write-Plain $script:PrUrl
-            return
-        }
+
+    if ($parts[1] -cne 'OPEN') {
         Stop-Now "a pull request already exists for this branch and its state is $($parts[1])" @(
             $script:PrUrl,
             'this script will not reopen it')
+    }
+
+    if ($author -cne $script:GhLogin) {
+        $by = if ($author) { $author } else { 'an unknown author' }
+        Stop-Now "pull request #$($script:PrNumber) was opened by $by, not by you ($($script:GhLogin))" @(
+            $script:PrUrl,
+            'this stage would push to its branch and rewrite its body. Never change a pull request',
+            'you did not open: tell its author what you have, and wait')
+    }
+    $script:CurSection = $stageSection
+}
+
+function New-PullRequest {
+    $script:CurSection = 4
+    Write-Head 'Opening the pull request'
+
+    Read-ExistingPr
+    if ($script:PrNumber) {
+        # Refresh the body rather than leaving it as it was. Touches and the diff
+        # counts are computed from the branch, so after another commit the old body
+        # is quietly wrong - and a stale Touches line is exactly what section 4 says
+        # the body exists to get right.
+        if (-not $script:PrTitle) { Build-PrTitle }
+        [void](Build-PrBody)
+        $rc = Invoke-Mutating 'gh' @('pr', 'edit', $script:PrNumber, '--body-file', $script:BodyFile)
+        if ($rc -ne 0) { Stop-Now "gh pr edit failed for pull request #$($script:PrNumber)" }
+        # Invoke-Mutating returns success under -DryRun without running anything, so
+        # this reports the push and the refresh only where they happened.
+        if ($DryRun) {
+            Write-Fine "pull request #$($script:PrNumber) is already open - not updated (dry run)"
+            Write-Fine 'a real run pushes the branch and refreshes its body'
+        } else {
+            Write-Good "pull request #$($script:PrNumber) already open - pushed the update and refreshed its body"
+        }
+        Write-Plain $script:PrUrl
+        return
     }
 
     if (-not $script:PrTitle) { Build-PrTitle }
@@ -1634,8 +1790,8 @@ function New-PullRequest {
         }
         elseif ($script:EnvTier -eq 'cloud-agent') {
             Write-Plain 'The branch is pushed and the body above is what the pull request needs. gh'
-            Write-Plain ("cannot run in a {0}, so open it with your agent's GitHub tool instead" -f $script:EnvLabel)
-            Write-Plain '(in Claude Code, mcp__github__create_pull_request):'
+            Write-Plain ("is not usable in this {0}, so open it with the GitHub tools your agent" -f $script:EnvLabel)
+            Write-Plain 'has, with these values:'
         }
         else {
             Write-Plain 'The branch is pushed and the body above is what the pull request needs. gh'
@@ -1649,12 +1805,12 @@ function New-PullRequest {
         if ($Draft) { Write-Plain '    draft  true' }
         Write-Host ''
         if ($script:EnvTier -eq 'cloud-agent') {
-            Write-Plain 'Then merge it with -Merge from a workstation, or with the same tools from here'
-            Write-Plain '(in Claude Code, mcp__github__merge_pull_request with merge_method "squash") -'
+            Write-Plain 'Then merge it with -Merge from a workstation, or from here with the same tools'
+            Write-Plain 'and the squash method -'
         }
         else {
             Write-Plain 'Then merge it with -Merge once gh works here, or squash-merge it by hand and'
-            Write-Plain 'retire the branch with -Cleanup -Sha <the squashed commit> -'
+            Write-Plain "retire the branch with -Cleanup -Branch $(Format-ShellWord $script:BranchName) -"
         }
         Write-Plain 'after reading the checks. finishing-work.md section 9 binds either way: never'
         Write-Plain 'merge with checks failing, and never merge a pull request you did not open.'
@@ -1672,8 +1828,22 @@ function New-PullRequest {
 
     if ($DryRun) { $script:PrNumber = '(none - dry run)'; return }
 
-    $script:PrNumber = (gh pr view $script:BranchName --json number --jq .number) | Select-Object -First 1
-    $script:PrUrl    = (gh pr view $script:BranchName --json url --jq .url)       | Select-Object -First 1
+    # The pull request is open by here, so a read that fails is a stop that says so, never a
+    # number nobody has read.
+    $out = @(Invoke-Quiet { gh pr view $script:BranchName --json number,url --jq '[.number,.url]|@tsv' 2>&1 })
+    $rc = $LASTEXITCODE
+    $opened = "$(Get-GhOutput $out | Select-Object -First 1)" -split "`t"
+    if ($rc -ne 0 -or $opened.Count -lt 2 -or -not $opened[0] -or -not $opened[1]) {
+        $ghSaid = Get-GhError $out
+        $why = @()
+        if ($ghSaid) { $why += "gh said: $ghSaid" }
+        Stop-Now 'opened the pull request but could not read it back' ($why + @(
+            'gh pr create succeeded, so do not open another. Read it once gh answers, and check its',
+            'title and body before you merge it:',
+            "  gh pr view $(Format-ShellWord $script:BranchName)"))
+    }
+    $script:PrNumber = $opened[0]
+    $script:PrUrl    = $opened[1]
     Write-Good "opened #$($script:PrNumber)"
     Write-Plain $script:PrUrl
 }
@@ -1793,7 +1963,7 @@ function Merge-PullRequest {
     $mergeable       = $f[6]
     $mergeState      = $f[7]
     $script:PrUrl    = $f[8]
-    $script:PrTitle  = $f[9]
+    $script:PrTitle  = if ($f.Count -gt 9) { $f[9] } else { '' }
 
     if ($state -ne 'OPEN') {
         Stop-Now "pull request #$($script:PrNumber) is $state, not OPEN" @($script:PrUrl)
@@ -1810,10 +1980,10 @@ function Merge-PullRequest {
             'never merge or close a pull request you did not open. Tell them it looks ready')
     }
 
-    if ($baseRef -ne $script:BaseName) {
+    if ($baseRef -cne $script:BaseName) {
         Stop-Now "pull request #$($script:PrNumber) targets $baseRef, but this branch resolves to $($script:BaseName)" @(
             'merging it would put this work on the wrong branch. If the pull request is right and',
-            "the resolution is wrong, re-run with -Base $baseRef")
+            "the resolution is wrong, re-run with -Base $(Format-ShellWord $baseRef)")
     }
 
     $headLocal = (git rev-parse HEAD) | Select-Object -First 1
@@ -1840,6 +2010,14 @@ function Merge-PullRequest {
         Stop-Now "GitHub reports the merge state as $mergeState" @(
             $script:PrUrl,
             'something on the pull request is not satisfied. Look at it before merging')
+    }
+
+    # The title is GitHub's to hold and anyone's to edit, so it is checked here as -Title is
+    # at section 4, before it becomes the squash subject.
+    if (-not (Test-SafeTitle $script:PrTitle)) {
+        Stop-Now "the title of pull request #$($script:PrNumber) cannot be used as the squash subject" @(
+            'it is empty, or contains a double quote or a newline. Change it, then re-run:',
+            "  gh pr edit $($script:PrNumber) --title `"<type>: <outcome>`"")
     }
 
     Write-Fine ("pull request  #{0}  {1}" -f $script:PrNumber, $script:PrTitle)
@@ -1886,8 +2064,8 @@ function Merge-PullRequest {
     $tail = @(
         'Nothing has been deleted. Confirm the squashed commit is on the log, then finish:',
         '',
-        "  git log --oneline -5 origin/$($script:BaseName)",
-        "  .\scripts\finish.ps1 -Cleanup -Branch $($script:BranchName) -Base $($script:BaseName)")
+        "  git log --oneline -5 $(Format-ShellWord "origin/$($script:BaseName)")",
+        "  .\scripts\finish.ps1 -Cleanup -Branch $(Format-ShellWord $script:BranchName) -Base $(Format-ShellWord $script:BaseName)")
 
     if ($rc -ne 0) {
         $ghSaid = Get-GhError $out
@@ -1926,7 +2104,7 @@ function Confirm-OnBase {
             'like this, and so does a commit this repository has never held. Read the SHA off the',
             'log and re-run:',
             '',
-            "  git log --oneline -5 origin/$($script:BaseName)")
+            "  git log --oneline -5 $(Format-ShellWord "origin/$($script:BaseName)")")
     }
 
     Invoke-Quiet { git merge-base --is-ancestor $CommitSha "origin/$($script:BaseName)" *> $null }
@@ -1948,23 +2126,37 @@ $script:RemoteTip    = ''   # what the branch is on origin, empty when origin do
 $script:MergedHead   = ''   # the branch commit a merged pull request squashed, when gh named one
 $script:UnlandedFrom = ''   # the newest commit whose successors undo work the base holds
 
+# What refs/heads/<Name> names on origin, as an object: Ok, whether origin could be read;
+# Tip, empty when origin does not have the branch; Said, git's words. ls-remote matches a
+# name by its last components, so other/feat/x answers for feat/x: the full ref is asked
+# for, and compared.
+function Get-RemoteTip {
+    param([string]$Name)
+    $out = @(Invoke-Quiet { git ls-remote origin "refs/heads/$Name" 2>&1 })
+    $ok = ($LASTEXITCODE -eq 0)
+    $tip = ''
+    if ($ok) {
+        foreach ($l in $out) {
+            $sha, $ref = "$l" -split "`t"
+            if ($ref -ceq "refs/heads/$Name") { $tip = $sha }
+        }
+    }
+    return [pscustomobject]@{ Ok = $ok; Tip = $tip; Said = @(Get-GitSaid $out) }
+}
+
 # Reads both tips of a branch, origin's from origin itself. An origin that cannot be read
 # is a stop: unknown is not gone.
 function Read-Tips {
     param([string]$Name)
     $script:LocalTip = "$(@(Invoke-Quiet { git rev-parse --verify -q "refs/heads/$Name^{commit}" 2>$null }) | Select-Object -First 1)"
 
-    $out = @(Invoke-Quiet { git ls-remote origin "refs/heads/$Name" 2>&1 })
-    if ($LASTEXITCODE -ne 0) {
-        Stop-Now "origin could not be read to say whether it still has $Name" ((Format-GitSaid (Get-GitSaid $out)) + @(
+    $read = Get-RemoteTip $Name
+    if (-not $read.Ok) {
+        Stop-Now "origin could not be read to say whether it still has $Name" ((Format-GitSaid $read.Said) + @(
             'the remote branch may hold commits nobody here has seen, so nothing is deleted on a',
             'guess. Fix the connection and re-run'))
     }
-    $script:RemoteTip = ''
-    foreach ($l in $out) {
-        $sha, $ref = "$l" -split "`t"
-        if ($ref -ceq "refs/heads/$Name") { $script:RemoteTip = $sha }
-    }
+    $script:RemoteTip = $read.Tip
     if (-not $script:RemoteTip) { return }
 
     Invoke-Quiet { git cat-file -e "$($script:RemoteTip)^{commit}" *> $null }
@@ -1974,7 +2166,7 @@ function Read-Tips {
             'someone pushed it after the fetch above, or this clone does not fetch that branch.',
             'Fetch it, then re-run:',
             '',
-            "  git fetch origin $Name")
+            "  git fetch origin $(Format-ShellWord $Name)")
     }
 }
 
@@ -2072,7 +2264,7 @@ function Confirm-TipLanded {
         "This also fires when origin/$($script:BaseName) has edited the same lines since the work landed: the",
         'two read alike from here. Have someone look at what the branch still changes:',
         '',
-        "  git diff origin/$($script:BaseName)...$short",
+        "  git diff $(Format-ShellWord "origin/$($script:BaseName)...$short")",
         '',
         'Once they have, and the work is there, delete the branch by hand'))
 }
@@ -2117,8 +2309,11 @@ function Confirm-Unmoved {
     }
     else {
         $was = $script:RemoteTip
+        $proven = $script:LocalTip
         Read-Tips $BranchRef
         $now = $script:RemoteTip
+        # Read-Tips reads the local tip again too, and what it finds there is not proven.
+        $script:LocalTip = $proven
     }
     if ($now -and $now -ne $was) {
         $had = if ($was) { $was } else { '(no branch)' }
@@ -2151,8 +2346,8 @@ function Remove-WorktreeFor {
         Write-Plain "  $wt"
         Write-Plain "  a lock means something else owns this worktree's lifecycle. If that is a Claude Code"
         Write-Plain '  session, leave it through the session rather than from here. Otherwise:'
-        Write-Plain "    git -C `"$($script:Primary)`" worktree unlock `"$wt`""
-        Write-Plain "    git -C `"$($script:Primary)`" worktree remove `"$wt`""
+        Write-Plain "    git -C $(Format-ShellWord $script:Primary) worktree unlock $(Format-ShellWord $wt)"
+        Write-Plain "    git -C $(Format-ShellWord $script:Primary) worktree remove $(Format-ShellWord $wt)"
         $script:CleanupNotes += 'worktree left in place (locked)'
         return $false
     }
@@ -2194,7 +2389,7 @@ function Remove-WorktreeFor {
         Write-Action 'worktree could not be removed'
         Write-Plain "  $wt"
         Write-Plain '  git refuses when a worktree has modified or untracked files in it. Look, then:'
-        Write-Plain "    git -C `"$($script:Primary)`" worktree remove `"$wt`""
+        Write-Plain "    git -C $(Format-ShellWord $script:Primary) worktree remove $(Format-ShellWord $wt)"
         Write-Plain '  do not add --force without looking - it deletes whatever is in there'
         $script:CleanupNotes += 'worktree not removed'
         return $false
@@ -2219,7 +2414,7 @@ function Update-LocalBase {
     if ($script:SimulatedSwitch) { $x = $script:BaseName }
     $dirty = @(git -C $script:Primary status --porcelain)
 
-    if ($x -eq $script:BaseName) {
+    if ($x -ceq $script:BaseName) {
         if ($dirty.Count -gt 0) {
             Write-Fine "$($script:BaseName) not updated - the primary checkout has uncommitted changes"
             $script:CleanupNotes += "$($script:BaseName) not updated (uncommitted changes there)"
@@ -2260,16 +2455,13 @@ function Update-LocalBase {
     $script:CleanupNotes += "$($script:BaseName) not updated (primary checkout is on $x)"
 }
 
-# What origin says about a branch: present, gone, or unknown. `git ls-remote` prints
-# nothing to stdout both when the branch is absent and when the read itself fails, so the
-# exit code is what separates them: an empty answer from a failed read is not a retired
-# claim. Read-only, so -DryRun does not gate it.
+# What origin says about a branch: present, gone, or unknown. A failed read is not a
+# retired claim, so it is never reported as gone. Read-only, so -DryRun does not gate it.
 function Get-RemoteBranchState {
     param([string]$Name)
-    $lines = @(Invoke-Quiet { git ls-remote --heads origin $Name 2>$null })
-    $rc = $LASTEXITCODE
-    if ($rc -ne 0) { return 'unknown' }
-    if (@($lines | Where-Object { "$_".Trim() }).Count -gt 0) { return 'present' }
+    $read = Get-RemoteTip $Name
+    if (-not $read.Ok) { return 'unknown' }
+    if ($read.Tip) { return 'present' }
     return 'gone'
 }
 
@@ -2324,8 +2516,7 @@ function Remove-LocalBranch {
 #
 # Origin is read before anything is said about it, and read again after a delete that
 # failed, so that every note below is what origin answers rather than what this run
-# expected. The capability gate is second for the same reason: it says what this session
-# can do, and a branch GitHub has already retired needs nothing done to it.
+# expected: whether this session may delete a branch is learned by asking, not assumed.
 function Remove-RemoteBranch {
     param([string]$BranchRef)
     $state = Get-RemoteBranchState $BranchRef
@@ -2333,19 +2524,6 @@ function Remove-RemoteBranch {
     if ($state -eq 'gone') {
         Write-Fine 'remote branch already gone'
         $script:CleanupNotes += 'remote branch already gone'
-        return
-    }
-
-    if ($script:CapRemoteBranchDel -eq 0) {
-        if ($state -eq 'unknown') {
-            Write-Fine 'remote branch not deleted - this session cannot delete it (see env-capabilities),'
-            Write-Fine 'and origin could not be read to say whether it is still there. Read it yourself:'
-            Write-Fine "  git ls-remote --heads origin $BranchRef"
-            $script:CleanupNotes += 'remote branch not deleted (no route to delete it here, origin unreadable)'
-            return
-        }
-        Write-Fine 'remote branch left - this session cannot delete it (see env-capabilities)'
-        $script:CleanupNotes += 'remote branch left (no route to delete it here)'
         return
     }
 
@@ -2374,7 +2552,7 @@ function Remove-RemoteBranch {
         default {
             Write-Fine "remote branch $BranchRef could not be deleted, and origin could not be read to say"
             Write-Fine 'whether it is still there. Read it before reporting the claim retired:'
-            Write-Fine "  git ls-remote --heads origin $BranchRef"
+            Write-Fine "  git ls-remote origin $(Format-ShellWord "refs/heads/$BranchRef")"
             $script:CleanupNotes += 'remote branch not deleted (origin unreadable)'
         }
     }
@@ -2391,7 +2569,7 @@ function Invoke-Cleanup {
     Confirm-Landed $target
 
     $primaryHead = (git -C $script:Primary symbolic-ref -q --short HEAD) | Select-Object -First 1
-    $onBranch = ($primaryHead -eq $target)
+    $onBranch = ($primaryHead -ceq $target)
     if ($onBranch) {
         $dirty = @(git -C $script:Primary status --porcelain)
         if ($dirty.Count -gt 0) {
@@ -2422,7 +2600,7 @@ function Invoke-Cleanup {
 
 function Write-ReportBlock {
     $range  = "$($script:SquashSha)~1...$($script:SquashSha)"
-    $files  = @(git diff --name-only $range)
+    $files  = @(Get-DiffPaths $range)
     $shown  = ($files | Select-Object -First 8) -join ', '
     if ($files.Count -gt 8) { $shown = "$shown (+$($files.Count - 8) more)" }
 
@@ -2473,7 +2651,7 @@ try {
         if ($Branch) { $script:BranchName = $Branch }
         if (-not $script:BranchName) { Stop-Now '-Cleanup needs a branch: pass -Branch <name>' }
         if (-not (Test-SafeRef $script:BranchName)) {
-            Write-Host "not a valid branch name: $($script:BranchName)" -ForegroundColor Red
+            Write-Err "not a valid branch name: $($script:BranchName)" -ForegroundColor Red
             exit 2
         }
         $script:CurSection = 6
@@ -2501,7 +2679,7 @@ try {
         # Confirm-Landed has to replay and which commits a stop names.
         if ($Sha) {
             if (-not (Test-SafeRef $Sha)) {
-                Write-Host "not a valid commit: $Sha" -ForegroundColor Red
+                Write-Err "not a valid commit: $Sha" -ForegroundColor Red
                 exit 2
             }
             $script:SquashSha = $Sha
@@ -2555,9 +2733,9 @@ try {
         Write-Host ''
         Write-Plain 'Next, when you have read the above and you are satisfied:'
         if ($script:Flagged.Count -gt 0) {
-            Write-Host ('  .\scripts\finish.ps1 -Pr -Testing "<what you actually ran>" -Acknowledge "{0}"' -f `
-                (@($script:Flagged | Select-Object -Unique) -join ',')) -ForegroundColor White
-            Write-Fine '-Acknowledge names the flagged paths above - only the ones you have looked at'
+            Write-Host '  .\scripts\finish.ps1 -Pr -Testing "<what you actually ran>" -Acknowledge "<path,...>"' -ForegroundColor White
+            Write-Fine '-Acknowledge names the flagged paths above - only the ones you have looked at:'
+            foreach ($f in @($script:Flagged | Select-Object -Unique)) { Write-Fine "  $f" }
         }
         else {
             Write-Host '  .\scripts\finish.ps1 -Pr -Testing "<what you actually ran>"' -ForegroundColor White
@@ -2573,24 +2751,25 @@ try {
 
     # -Pr
     if (-not $Testing) {
-        Write-Host ''
-        Write-Host '-Pr needs -Testing "<what you ran>"' -ForegroundColor Red
-        Write-Host ''
-        Write-Host 'The Testing line of the pull request body says what was actually run, not what'
-        Write-Host 'anyone believes. This script cannot know it and will not invent it.'
-        Write-Host ''
+        Write-Err ''
+        Write-Err '-Pr needs -Testing "<what you ran>"' -ForegroundColor Red
+        Write-Err ''
+        Write-Err 'The Testing line of the pull request body says what was actually run, not what'
+        Write-Err 'anyone believes. This script cannot know it and will not invent it.'
+        Write-Err ''
         if ($script:HasBuild.Count -eq 0 -and -not $script:HasCi) {
-            Write-Host 'There is no build system in this repository yet, so something like:'
-            Write-Host '  -Testing "no build system in the repository; nothing to run"'
-            Write-Host ''
+            Write-Err 'There is no build system in this repository yet, so something like:'
+            Write-Err '  -Testing "no build system in the repository; nothing to run"'
+            Write-Err ''
         } else {
-            Write-Host "The local check command is: $($script:CheckCommand)"
-            Write-Host ''
+            Write-Err "The local check command is: $($script:CheckCommand)"
+            Write-Err ''
         }
         exit 2
     }
 
     Test-Acknowledgements
+    Read-ExistingPr
     Update-FromBase
 
     $rc = Invoke-Mutating 'git' @('push', '-u', 'origin', $script:BranchName)

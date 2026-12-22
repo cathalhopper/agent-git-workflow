@@ -10,7 +10,7 @@ This repository is a template other projects copy. Everything under `docs/develo
 
 ## Before landing any change
 
-**Follow `docs/development/finishing-work.md` as written, and run it with `scripts/finish.sh` or `scripts/finish.ps1`.** If the script stops, report the stop and wait. Never perform the same operation by hand.
+**Follow `docs/development/finishing-work.md` as written, and run it with `scripts/finish.sh` or `scripts/finish.ps1`.** If the script prints `Stop:`, report the stop and wait, and never perform the same operation by hand. That document's manual steps are only for a script that cannot run at all.
 
 ## Before changing a document
 

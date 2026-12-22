@@ -44,7 +44,7 @@
 #   under --dry-run, because every answer this script gives depends on it. Nothing else
 #   in this file mutates anything.
 #
-#     git fetch --all --prune
+#     git fetch --prune <remote>                 origin, then every other remote
 #     git merge origin/<base>
 #     git merge --abort
 #     git push -u origin <branch>
@@ -58,7 +58,8 @@
 #     git worktree prune
 #     git branch -D <branch>
 #
-#   Proving that a branch landed also runs git merge-tree and git commit-tree. Both write
+#   Proving that a branch landed also runs git merge-tree and git commit-tree, and the bare
+#   run predicts a conflict with git merge-tree. Both write
 #   objects that no ref reaches, and move no ref, no index and no working tree.
 #
 #   No command this script runs forces, rebases, resets or stashes. The words themselves
@@ -73,7 +74,8 @@
 #   it should be. An override flag on this script is therefore not an escape hatch used in
 #   emergencies; it is effectively always on from the moment the tool is trusted. Every stop
 #   in this script corresponds to a rule in section 9 of the document. If one fires, the
-#   answer is to fix the branch or to do it by hand and take responsibility for it.
+#   answer is to fix the branch, or to report the stop and wait - never to do the same
+#   operation by hand.
 #
 # See docs/development/finishing-work.md for what this does and why.
 
@@ -234,7 +236,7 @@ retry_later() {
   printf '\n%sNot yet: %s%s\n' "$YELLOW" "$1" "$RESET" >&2
   shift
   while [ $# -gt 0 ]; do printf '%s\n' "$1" | sed 's/^/         /' >&2; shift; done
-  printf '\n'
+  printf '\n' >&2
   exit 3
 }
 
@@ -290,6 +292,8 @@ load_config() {
     ''|*[!0-9]*) echo 'workflow.conf: LARGE_DIFF_LINES must be a whole number' >&2; exit 2 ;;
   esac
 
+  check_scaffolding_pattern
+
   local pair
   while IFS= read -r pair; do
     [ -n "$pair" ] || continue
@@ -304,6 +308,25 @@ load_config() {
   done <<EOF
 $(each_item "$BASE_BY_PREFIX")
 EOF
+}
+
+# SCAFFOLDING_PATTERN is read by grep -E here and by .NET in the paired script. A pattern
+# the two read differently, or one grep rejects - which would otherwise make the whole scan
+# report nothing - is refused. scripts/workflow.conf states what a pattern may hold.
+check_scaffolding_pattern() {
+  local bare rc=0
+  [ -n "$SCAFFOLDING_PATTERN" ] || return 0
+  bare=$(printf '%s\n' "$SCAFFOLDING_PATTERN" | sed 's/\\[^[:alnum:]]//g')
+  case "$bare" in
+    *\\*|*'(?'*)
+      echo 'workflow.conf: SCAFFOLDING_PATTERN holds \ before a letter or digit, or (?, which bash and PowerShell read differently' >&2
+      exit 2 ;;
+  esac
+  grep -E -e "$SCAFFOLDING_PATTERN" >/dev/null 2>&1 <<<'' || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo "workflow.conf: SCAFFOLDING_PATTERN is not a valid extended regular expression: $SCAFFOLDING_PATTERN" >&2
+    exit 2
+  fi
 }
 
 # Prints "prefix base" for each BASE_BY_PREFIX pair, one per line.
@@ -386,19 +409,16 @@ load_capabilities() {
   install     see docs/development/setting-up.md section 3.3
   then        gh auth login'
     CAP_GH=0
-    CAP_GITHUB_ROUTE='none'
-    CAP_REMOTE_BRANCH_DEL=1
     if have gh && gh auth status >/dev/null 2>&1; then
       ENV_TIER='workstation'; ENV_LABEL='workstation with an authenticated gh'
-      ENV_ROUTE=''; CAP_GH=1; CAP_GITHUB_ROUTE='gh'
+      ENV_ROUTE=''; CAP_GH=1
     fi
   fi
   CAPS_LOADED=1
 }
 
-# The gh gate. This was two unconditional stops, which is why a cloud session got told to
-# install a tool it cannot install and then had to discover the rest of the wall by hitting
-# it. The stop now depends on what this session can do and on which stage needs it.
+# The gh gate. Whether it stops depends on what this session can do and on which stage
+# needs it: a session with no use for an install instruction is not given one.
 #
 # The bare run is read-only and wants gh for one line of display, so it proceeds everywhere
 # and says what it could not show - a session that cannot open a pull request can still get
@@ -448,18 +468,26 @@ require_github_route() {
 # than no rehearsal. Failure is the caller's to handle.
 q() { "$@"; }
 
+# $1 as one word a shell reads back unchanged: as it is where every character is plain, and
+# in single quotes otherwise. Every value a message puts on a command line goes through it.
+shell_quote() {
+  local quoted
+  case "$1" in
+    ''|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/=:-]*)
+      # Captured, because the sed on macOS ends its last line whether or not the input did.
+      quoted=$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")
+      printf "'%s'" "$quoted" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
 # THE ONLY PLACE IN THIS FILE THAT RUNS SOMETHING WHICH CHANGES STATE.
 # Grep for '^\s*run ' and you have every mutation site in the script. Keep it that way.
 run() {
-  # Quote anything with a space for display only. The real call below passes every
-  # argument as a discrete word, so the quoting is never part of what git or gh receives.
+  # Quoted for display only. The real call below passes every argument as a discrete word,
+  # so the quoting is never part of what git or gh receives.
   local shown='' a
-  for a in "$@"; do
-    case "$a" in
-      *[!A-Za-z0-9._/=:-]*) shown="$shown \"$a\"" ;;
-      *)                    shown="$shown $a" ;;
-    esac
-  done
+  for a in "$@"; do shown="$shown $(shell_quote "$a")"; done
   shown="${shown# }"
 
   if [ "$DRYRUN" -eq 1 ]; then
@@ -477,11 +505,16 @@ run() {
 # flag is ever built from a variable anywhere in this file - variables only ever occupy
 # value positions, passed as discrete arguments. There is no eval and no command built
 # by string concatenation.
+#
+# The characters are spelled out because a range such as A-Z in a case pattern follows the
+# locale's collation. No pipe into grep -q: it exits at the first match, and under pipefail
+# the SIGPIPE that gives the writer reads as a refusal.
 safe_ref() {
   case "$1" in
-    ''|-*|*..*|*' '*) return 1 ;;
+    ''|-*|*..*) return 1 ;;
+    *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*) return 1 ;;
   esac
-  printf '%s' "$1" | grep -qE '^[A-Za-z0-9._/-]+$'
+  return 0
 }
 
 safe_title() {
@@ -528,54 +561,48 @@ git_said() {
 }
 
 # The fetch is the one mutating command --dry-run still performs; the header says why.
-# `git fetch --all --prune` exits non-zero when ANY remote fails, so a fork whose upstream
-# no longer resolves fails it while origin fetched perfectly. Which of those happened is
-# read from the remotes themselves with a read-only `git ls-remote`, never from git's
-# message. $1 is a phrase the headline ends with, empty everywhere but after the merge.
+# origin is the only remote anything here reads, so origin is the only one whose failure
+# stops the run. Every other remote is fetched too and a failure there is a warning: a fork
+# whose upstream no longer resolves has nothing to do with this branch. Why origin failed is
+# read from origin with a read-only `git ls-remote`, never from git's message. $1 is a
+# phrase the headline ends with, empty everywhere but after the merge.
 fetch_all() {
-  local phrase="$1" fetch_said said='' failed='' name
-  printf '  %s+ git fetch --all --prune%s\n' "$DIM" "$RESET"
-  git fetch --all --prune >/dev/null 2>"$ERR_FILE" && return 0
-  fetch_said=$(git_said)
+  local phrase="$1" fetch_said said='' name
+  printf '  %s+ git fetch --prune origin%s\n' "$DIM" "$RESET"
+  if ! git fetch --prune origin >/dev/null 2>"$ERR_FILE" </dev/null; then
+    fetch_said=$(git_said)
 
-  if ! git ls-remote --heads origin >/dev/null 2>"$ERR_FILE"; then
-    said=$(git_said)
+    if ! git ls-remote --heads origin >/dev/null 2>"$ERR_FILE" </dev/null; then
+      said=$(git_said)
+      stop \
+        "git fetch could not reach origin$phrase" \
+        ${said:+"git said:"} ${said:+"$said"} \
+        'your view of the remote is stale, so every check that reads it would be answering' \
+        'from old information. Fix the connection and re-run - do not proceed on this'
+    fi
+
     stop \
-      "git fetch could not reach origin$phrase" \
-      ${said:+"git said:"} ${said:+"$said"} \
-      'your view of the remote is stale, so every check that reads it would be answering' \
-      'from old information. Fix the connection and re-run - do not proceed on this'
+      "git fetch --prune origin failed$phrase" \
+      ${fetch_said:+"git said:"} ${fetch_said:+"$fetch_said"} \
+      'origin answers, so the connection is not what failed. Act on what git said, then' \
+      're-run - the refs every check below reads are the ones this fetch could not update'
   fi
 
   while IFS= read -r name; do
     [ -n "$name" ] && [ "$name" != 'origin' ] || continue
     safe_ref "$name" || continue
-    if ! git ls-remote --heads "$name" >/dev/null 2>"$ERR_FILE"; then
-      failed="${failed}${failed:+, }$name"
-      [ -n "$said" ] || said=$(git_said)
+    # The setting that keeps a remote out of `git fetch --all` keeps it out of this.
+    [ "$(git config --type=bool --get "remote.$name.skipFetchAll" 2>/dev/null || true)" != 'true' ] || continue
+    printf '  %s+ git fetch --prune %s%s\n' "$DIM" "$name" "$RESET"
+    git fetch --prune "$name" >/dev/null 2>"$ERR_FILE" </dev/null && continue
+    said=$(git_said)
+    action "warning       git fetch could not update $name. Nothing here reads it, so the run goes on"
+    if [ -n "$said" ]; then
+      printf '%s\n' "$said" | while IFS= read -r line; do fine "              $line"; done
     fi
   done <<EOF
 $(git remote)
 EOF
-
-  if [ -n "$failed" ]; then
-    stop \
-      "git fetch failed on $failed, not on origin$phrase" \
-      ${said:+"git said:"} ${said:+"$said"} \
-      'origin answers, so origin is not what failed. This repository has a remote that' \
-      'does not resolve - a fork keeps its upstream here - and one failed remote is enough' \
-      'to fail the whole fetch. Fix that remote or remove it, then re-run:' \
-      '' \
-      '  git remote -v' \
-      '  git remote remove <name>'
-  fi
-
-  stop \
-    "git fetch --all --prune failed$phrase" \
-    ${fetch_said:+"git said:"} ${fetch_said:+"$fetch_said"} \
-    'origin answers, and so does every other remote here, so the connection is not what' \
-    'failed. Act on what git said, then re-run - the refs every check below reads are the' \
-    'ones this fetch could not update'
 }
 
 # --------------------------------------------------------------------------- context
@@ -888,7 +915,7 @@ check_cut_from() {
       "carries commits of origin/$other that origin/$BASE does not have. Section 3 would" \
       "merge origin/$BASE into it, and its pull request would land all of it on $BASE." \
       '' \
-      "If it belongs on $other, say so:  ./scripts/finish.sh --base $other ..." \
+      "If it belongs on $other, say so:  ./scripts/finish.sh --base $(shell_quote "$other") ..." \
       "or give such branches a prefix that BASE_BY_PREFIX in scripts/workflow.conf maps to $other." \
       "If it belongs on $BASE, it was cut from the wrong branch: tell the user and wait"
   done <<EOF
@@ -965,7 +992,7 @@ preflight() {
   CUR_SECTION=1
   section 'Preflight'
 
-  git remote | grep -qx origin || stop \
+  git remote get-url origin >/dev/null 2>&1 || stop \
     'there is no remote called origin' \
     'this script talks to origin by name, as the whole document does'
 
@@ -1000,7 +1027,7 @@ preflight() {
       'sweep it into a commit, or switch branches over it. Decide what those changes are' \
       'for, then re-run:' \
       '' \
-      "$(git status --porcelain | head -10 | sed 's/^/  /')"
+      "$(git -c core.quotePath=false status --porcelain | head -10 | sed 's/^/  /')"
   fi
 
   git rev-parse --verify -q "refs/remotes/origin/$BASE" >/dev/null 2>&1 || stop \
@@ -1088,17 +1115,25 @@ preflight() {
 HAS_CI=0
 HAS_BUILD=''
 
+# Prints the paths `git diff --name-only` names for the arguments given, one per line. Asked
+# for with -z, because git otherwise puts quotes round a path holding a byte outside ASCII,
+# and "caf\303\251.key" ends in a quote rather than in .key: every pattern misses it.
+diff_paths() {
+  git diff --name-only -z "$@" | tr '\0' '\n'
+}
+
 # Emits one line per added line in the diff, as "path:lineno<TAB>content".
 added_lines() {
-  git diff "origin/$BASE...HEAD" -U0 | awk '
-    /^\+\+\+ / { f = $0; sub(/^\+\+\+ b\//, "", f); next }
+  # git ends the path of a file whose name holds a space with a tab.
+  git -c core.quotePath=false diff "origin/$BASE...HEAD" -U0 | awk '
+    /^\+\+\+ / { f = $0; sub(/^\+\+\+ b\//, "", f); sub(/\t$/, "", f); next }
     /^@@ /     { if (match($0, /\+[0-9]+/)) { ln = substr($0, RSTART + 1, RLENGTH - 1) + 0 } next }
     /^\+/      { print f ":" ln "\t" substr($0, 2); ln++ }
   '
 }
 
 # Prints "path:lineno" for every added line whose content matches the extended regular
-# expression $1, sorted. $2 is 'i' for a case-insensitive match and empty otherwise. $3 is
+# expression $1, in diff order. $2 is 'i' for a case-insensitive match and empty otherwise. $3 is
 # an extended regular expression that excludes a content line from the result, or empty.
 #
 # The path is not part of the match. added_lines emits "path:lineno<TAB>content", so a
@@ -1130,7 +1165,7 @@ match_added_content() {
   printf '%s\n' "$lines" | awk -v nums="$nums" '
     BEGIN { n = split(nums, a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i] + 0] = 1 }
     (FNR in want) { i = index($0, "\t"); print (i ? substr($0, 1, i - 1) : $0) }
-  ' | sort -u
+  '
 }
 
 # True when $1 is one of workflow.conf's LOCKFILES, by file name anywhere in the tree.
@@ -1164,24 +1199,43 @@ EOF
   return 1
 }
 
+# True when $1 is a name credentials are kept under, and when it is one an editor or an
+# operating system writes. In any case: a file called ID_RSA or prod.PEM holds what id_rsa
+# and prod.pem do. The names workflow.conf lists are the project's own and match exactly.
+is_credential_path() {
+  local rc=1
+  shopt -s nocasematch
+  case "$1" in
+    .env|.env.*|*/.env|*/.env.*|*.pem|*.key|id_rsa*|*/id_rsa*|*.p12|*.pfx) rc=0 ;;
+  esac
+  shopt -u nocasematch
+  return "$rc"
+}
+
+is_editor_path() {
+  local rc=1
+  shopt -s nocasematch
+  case "$1" in
+    .vscode/*|.idea/*|*.swp|.DS_Store|*/.DS_Store|Thumbs.db|*/Thumbs.db) rc=0 ;;
+  esac
+  shopt -u nocasematch
+  return "$rc"
+}
+
 scan_paths() {
   local added changed path attr
-  added=$(git diff --name-only --diff-filter=A "origin/$BASE...HEAD")
-  changed=$(git diff --name-only "origin/$BASE...HEAD")
+  added=$(diff_paths --diff-filter=A "origin/$BASE...HEAD")
+  changed=$(diff_paths "origin/$BASE...HEAD")
 
   while IFS= read -r path; do
     [ -n "$path" ] || continue
-    case "$path" in
-      .env|.env.*|*/.env|*/.env.*|*.pem|*.key|id_rsa*|*/id_rsa*|*.p12|*.pfx)
-        finding 'credentials' "$path - credentials do not belong in the repository"
-        add_flagged "$path"
-        continue ;;
-      .vscode/*|.idea/*|*.swp|.DS_Store|*/.DS_Store|Thumbs.db|*/Thumbs.db)
-        finding 'editor or OS' "$path - personal config, not a project change"
-        add_flagged "$path"
-        continue ;;
-    esac
-    if is_lockfile "$path"; then
+    if is_credential_path "$path"; then
+      finding 'credentials' "$path - credentials do not belong in the repository"
+      add_flagged "$path"
+    elif is_editor_path "$path"; then
+      finding 'editor or OS' "$path - personal config, not a project change"
+      add_flagged "$path"
+    elif is_lockfile "$path"; then
       finding 'lockfile' "$path - a new dependency is a review question, not housekeeping"
       add_flagged "$path"
     elif is_governing_path "$path"; then
@@ -1235,7 +1289,7 @@ scan_scaffolding() {
     local n
     n=$(printf '%s\n' "$hits" | wc -l | tr -d ' ')
     finding 'debug scaffolding' "$n added line(s) look like leftovers:"
-    printf '%s\n' "$hits" | head -12 | while IFS= read -r h; do plain "  $h"; done
+    printf '%s\n' "$hits" | sed -n '1,12p' | while IFS= read -r h; do plain "  $h"; done
   fi
 }
 
@@ -1296,6 +1350,42 @@ probe_build_system() {
   return 0
 }
 
+# Where the branch stands against origin: how far behind its base it is, what
+# `git merge-tree` predicts a merge would conflict in, and which commits exist only here.
+# Findings, never stops, and only on the bare run: --pr merges the base in and pushes. The
+# prediction writes its result to the object store and touches no ref, index or file.
+scan_branch_state() {
+  local behind out rc=0 files unpushed
+  behind=$(git rev-list --count "HEAD..origin/$BASE")
+  if [ "$behind" -gt 0 ]; then
+    # 0 is a clean merge and 1 is a conflict. Anything else is no answer at all, which is
+    # what histories with nothing in common give.
+    out=$(git merge-tree --write-tree --name-only --no-messages -z HEAD "origin/$BASE" 2>"$ERR_FILE" | tr '\0' '\n') || rc=$?
+    case "$rc" in
+      0) finding 'behind the base' "$behind behind origin/$BASE; merge-tree predicts no conflicts" ;;
+      1)
+        # The first line is the tree. Every line after it is a conflicted path.
+        files=$(printf '%s\n' "$out" | sed 1d | grep -v '^$' | paste -sd, - | sed 's/,/, /g' || true)
+        finding 'behind the base' \
+          "$behind behind origin/$BASE; merge-tree predicts conflicts in: ${files:-(git names no file)}" ;;
+      *)
+        finding 'behind the base' \
+          "$behind behind origin/$BASE; git merge-tree could not say whether it conflicts"
+        git_said | sed -n '1,3p' | while IFS= read -r line; do fine "                   $line"; done ;;
+    esac
+  fi
+
+  if git rev-parse --verify -q "refs/remotes/origin/$BRANCH" >/dev/null 2>&1; then
+    unpushed=$(git rev-list --count "refs/remotes/origin/$BRANCH..HEAD")
+    [ "$unpushed" -eq 0 ] || \
+      finding 'not pushed' "$unpushed local commit(s) not on origin/$BRANCH"
+  elif [ "$(remote_branch_state "$BRANCH")" = 'gone' ]; then
+    finding 'not pushed' "origin has no branch $BRANCH, so its $COMMITS commit(s) are only here"
+  else
+    finding 'not pushed' "origin/$BRANCH is not fetched here, so what is not pushed is unknown"
+  fi
+}
+
 finished_checks() {
   CUR_SECTION=2
   local found=''
@@ -1307,7 +1397,7 @@ finished_checks() {
   echo ''
 
   plain 'Files actually changed:'
-  git diff --stat "origin/$BASE...HEAD" | sed 's/^/    /'
+  git -c core.quotePath=false diff --stat "origin/$BASE...HEAD" | sed 's/^/    /'
   echo ''
 
   # Claim Touches versus reality, both directions. The difference between the two is
@@ -1318,6 +1408,7 @@ finished_checks() {
     finding 'no Touches' 'the claim commit has no Touches: field to compare against'
   fi
 
+  [ "$STAGE" != 'report' ] || scan_branch_state
   scan_paths
   scan_scaffolding
   scan_secrets
@@ -1358,7 +1449,7 @@ ACK_OK=''
 check_acknowledgements() {
   [ -n "$FLAGGED" ] || return 0
 
-  local acked='' item found
+  local acked='' item found f
   if [ -n "$ACK" ]; then
     while IFS= read -r item; do
       [ -n "$item" ] || continue
@@ -1375,17 +1466,17 @@ EOF
         printf '%s\n' "$FLAGGED" | sed 's/^/  /' >&2
         exit 2
       fi
-      acked="${acked}${acked:+, }$item"
+      acked="${acked}${acked:+$'\n'}$item"
     done <<EOF
 $(printf '%s' "$ACK" | tr ',' '\n' | sed 's/^ *//; s/ *$//')
 EOF
   fi
 
-  local unacked='' f
+  local unacked=''
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    case ",$(printf '%s' "$acked" | tr -d ' ')," in
-      *",$f,"*) : ;;
+    case $'\n'"$acked"$'\n'"$unacked"$'\n' in
+      *$'\n'"$f"$'\n'*) : ;;
       *) unacked="${unacked}${unacked:+$'\n'}$f" ;;
     esac
   done <<EOF
@@ -1395,16 +1486,19 @@ EOF
   if [ -n "$unacked" ]; then
     stop \
       'some changed files need a decision before this opens a pull request' \
-      'these were flagged above. Look at each one, and if it belongs in the branch, say so:' \
+      'these were flagged above:' \
       '' \
       "$(printf '%s\n' "$unacked" | sed 's/^/  /')" \
       '' \
-      "  ./scripts/finish.sh --pr --testing \"$TESTING\" --acknowledge \"$(printf '%s' "$unacked" | tr '\n' ',' | sed 's/,$//')\"" \
+      'Name each one you have looked at and mean to include, comma-separated, on the same' \
+      '--pr run:' \
+      '' \
+      '  --acknowledge "<path,...>"' \
       '' \
       'What you acknowledge goes into the pull request body, where a reviewer sees it'
   fi
 
-  ACK_OK="$acked"
+  ACK_OK=$(printf '%s\n' "$acked" | paste -sd, - | sed 's/,/, /g')
 }
 
 # --------------------------------------------------- section 3: bring up to date
@@ -1438,7 +1532,7 @@ update_from_base() {
   # nothing in common, a merge driver and local changes the merge would overwrite all fail
   # with no file conflicted. This list is what tells the two apart.
   local conflicted path attr who abort_rc=0 recovery
-  conflicted=$(git diff --name-only --diff-filter=U || true)
+  conflicted=$(diff_paths --diff-filter=U || true)
 
   if [ -n "$conflicted" ]; then
     echo '' >&2
@@ -1534,7 +1628,8 @@ build_title() {
   fi
   local type outcome
   type=$(pr_type)
-  outcome="${CLAIM_SUBJECT#claim: }"
+  outcome="${CLAIM_SUBJECT#claim:}"
+  outcome="${outcome#"${outcome%%[! ]*}"}"
   if [ -z "$type" ]; then
     finding 'branch name' "$BRANCH does not start with a type from workflow.conf ($BRANCH_TYPES)"
     fine "                   the title will be \"$outcome\" - pass --title to choose it"
@@ -1571,7 +1666,7 @@ field() {
 
 build_pr_body() {
   local touches shortstat plus minus notes
-  touches=$(git diff --name-only "origin/$BASE...HEAD" | paste -sd, - | sed 's/,/, /g' || true)
+  touches=$(diff_paths "origin/$BASE...HEAD" | paste -sd, - | sed 's/,/, /g' || true)
   shortstat=$(git diff --shortstat "origin/$BASE...HEAD" || true)
   plus=$(printf '%s' "$shortstat" | grep -oE '[0-9]+ insertion' | grep -oE '[0-9]+' || echo 0)
   minus=$(printf '%s' "$shortstat" | grep -oE '[0-9]+ deletion' | grep -oE '[0-9]+' || echo 0)
@@ -1599,41 +1694,66 @@ EOF
   } > "$BODY_FILE"
 }
 
+# Reads the pull request this branch already has into PR_NUMBER and PR_URL, and leaves both
+# empty when there is none. Stops on one this run may not touch: opened by someone else, or
+# no longer open. Called before the branch is updated and pushed, so that such a stop
+# changes nothing, and again where the answer is acted on.
+read_existing_pr() {
+  local existing='' state author stage_section="$CUR_SECTION"
+  PR_NUMBER=''
+  PR_URL=''
+  [ "$CAP_GH" -eq 1 ] || return 0
+  existing=$(gh pr view "$BRANCH" --json number,state,url,author \
+    --jq '[.number,.state,.url,.author.login]|@tsv' 2>/dev/null) || existing=''
+  [ -n "$existing" ] || return 0
+  CUR_SECTION=4
+  IFS=$'\t' read -r PR_NUMBER state PR_URL author <<EOF
+$existing
+EOF
+
+  [ "$state" != 'MERGED' ] || stop \
+    'a pull request already exists for this branch and its state is MERGED' \
+    "$PR_URL" \
+    'the work landed, so what is left is the cleanup:' \
+    "  ./scripts/finish.sh --cleanup --branch $(shell_quote "$BRANCH")"
+
+  [ "$state" = 'OPEN' ] || stop \
+    "a pull request already exists for this branch and its state is $state" \
+    "$PR_URL" \
+    'this script will not reopen it'
+
+  [ "$author" = "$GH_LOGIN" ] || stop \
+    "pull request #$PR_NUMBER was opened by ${author:-an unknown author}, not by you ($GH_LOGIN)" \
+    "$PR_URL" \
+    'this stage would push to its branch and rewrite its body. Never change a pull request' \
+    'you did not open: tell its author what you have, and wait'
+  CUR_SECTION="$stage_section"
+}
+
 open_pull_request() {
   CUR_SECTION=4
   section 'Opening the pull request'
 
-  local existing st
-  existing=''
-  [ "$CAP_GH" -eq 1 ] && existing=$(gh pr view "$BRANCH" --json number,state,url --jq '[.number,.state,.url]|@tsv' 2>/dev/null || true)
-  if [ -n "$existing" ]; then
-    IFS=$'\t' read -r PR_NUMBER st PR_URL <<EOF
-$existing
-EOF
-    if [ "$st" = 'OPEN' ]; then
-      # Refresh the body rather than leaving it as it was. Touches and the diff counts
-      # are computed from the branch, so after another commit the old body is quietly
-      # wrong - and a stale Touches line is exactly what section 4 says the body exists
-      # to get right.
-      [ -n "$PR_TITLE" ] || build_title
-      build_pr_body
-      run gh pr edit "$PR_NUMBER" --body-file "$BODY_FILE" || stop \
-        "gh pr edit failed for pull request #$PR_NUMBER"
-      # run() returns success under --dry-run without running anything, so this reports
-      # the push and the refresh only where they happened.
-      if [ "$DRYRUN" -eq 1 ]; then
-        fine "pull request #$PR_NUMBER is already open - not updated (dry run)"
-        fine 'a real run pushes the branch and refreshes its body'
-      else
-        good "pull request #$PR_NUMBER already open - pushed the update and refreshed its body"
-      fi
-      plain "$PR_URL"
-      return 0
+  read_existing_pr
+  if [ -n "$PR_NUMBER" ]; then
+    # Refresh the body rather than leaving it as it was. Touches and the diff counts
+    # are computed from the branch, so after another commit the old body is quietly
+    # wrong - and a stale Touches line is exactly what section 4 says the body exists
+    # to get right.
+    [ -n "$PR_TITLE" ] || build_title
+    build_pr_body
+    run gh pr edit "$PR_NUMBER" --body-file "$BODY_FILE" || stop \
+      "gh pr edit failed for pull request #$PR_NUMBER"
+    # run() returns success under --dry-run without running anything, so this reports
+    # the push and the refresh only where they happened.
+    if [ "$DRYRUN" -eq 1 ]; then
+      fine "pull request #$PR_NUMBER is already open - not updated (dry run)"
+      fine 'a real run pushes the branch and refreshes its body'
+    else
+      good "pull request #$PR_NUMBER already open - pushed the update and refreshed its body"
     fi
-    stop \
-      "a pull request already exists for this branch and its state is $st" \
-      "$PR_URL" \
-      'this script will not reopen it'
+    plain "$PR_URL"
+    return 0
   fi
 
   [ -n "$PR_TITLE" ] || build_title
@@ -1655,8 +1775,8 @@ EOF
       plain '--dry-run first. What that would print is:'
     elif [ "$ENV_TIER" = 'cloud-agent' ]; then
       plain 'The branch is pushed and the body above is what the pull request needs. gh'
-      plain "cannot run in a $ENV_LABEL, so open it with your agent's GitHub tool instead"
-      plain '(in Claude Code, mcp__github__create_pull_request):'
+      plain "is not usable in this $ENV_LABEL, so open it with the GitHub tools your agent"
+      plain 'has, with these values:'
     else
       plain 'The branch is pushed and the body above is what the pull request needs. gh'
       plain 'cannot open it from here, so open it by hand with these values:'
@@ -1669,11 +1789,11 @@ EOF
     [ "$DRAFT" -eq 1 ] && plain '    draft  true'
     echo ''
     if [ "$ENV_TIER" = 'cloud-agent' ]; then
-      plain 'Then merge it with --merge from a workstation, or with the same tools from here'
-      plain '(in Claude Code, mcp__github__merge_pull_request with merge_method "squash") -'
+      plain 'Then merge it with --merge from a workstation, or from here with the same tools'
+      plain 'and the squash method -'
     else
       plain 'Then merge it with --merge once gh works here, or squash-merge it by hand and'
-      plain 'retire the branch with --cleanup --sha <the squashed commit> -'
+      plain "retire the branch with --cleanup --branch $(shell_quote "$BRANCH") -"
     fi
     plain 'after reading the checks. finishing-work.md section 9 binds either way: never'
     plain 'merge with checks failing, and never merge a pull request you did not open.'
@@ -1692,8 +1812,22 @@ EOF
     return 0
   fi
 
-  PR_NUMBER=$(gh pr view "$BRANCH" --json number --jq .number)
-  PR_URL=$(gh pr view "$BRANCH" --json url --jq .url)
+  # The pull request is open by here, so a read that fails is a stop that says so, never a
+  # silent end to the run.
+  local opened='' gh_said
+  opened=$(gh pr view "$BRANCH" --json number,url --jq '[.number,.url]|@tsv' 2>"$ERR_FILE") || opened=''
+  IFS=$'\t' read -r PR_NUMBER PR_URL <<EOF
+$opened
+EOF
+  if [ -z "$PR_NUMBER" ] || [ -z "$PR_URL" ]; then
+    gh_said=$(gh_error)
+    stop \
+      'opened the pull request but could not read it back' \
+      ${gh_said:+"gh said: $gh_said"} \
+      'gh pr create succeeded, so do not open another. Read it once gh answers, and check its' \
+      'title and body before you merge it:' \
+      "  gh pr view $(shell_quote "$BRANCH")"
+  fi
   good "opened #$PR_NUMBER"
   plain "$PR_URL"
 }
@@ -1805,7 +1939,7 @@ EOF
   [ "$baseref" = "$BASE" ] || stop \
     "pull request #$PR_NUMBER targets $baseref, but this branch resolves to $BASE" \
     'merging it would put this work on the wrong branch. If the pull request is right and' \
-    "the resolution is wrong, re-run with --base $baseref"
+    "the resolution is wrong, re-run with --base $(shell_quote "$baseref")"
 
   local head_local
   head_local=$(git rev-parse HEAD)
@@ -1833,6 +1967,13 @@ EOF
         "$PR_URL" \
         'something on the pull request is not satisfied. Look at it before merging' ;;
   esac
+
+  # The title is GitHub's to hold and anyone's to edit, so it is checked here as --title is
+  # at section 4, before it becomes the squash subject.
+  safe_title "$PR_TITLE" || stop \
+    "the title of pull request #$PR_NUMBER cannot be used as the squash subject" \
+    'it is empty, or contains a double quote or a newline. Change it, then re-run:' \
+    "  gh pr edit $PR_NUMBER --title \"<type>: <outcome>\""
 
   fine "pull request  #$PR_NUMBER  $PR_TITLE"
   fine "head          $headoid"
@@ -1881,8 +2022,8 @@ EOF
   tail=$(printf '%s\n' \
     'Nothing has been deleted. Confirm the squashed commit is on the log, then finish:' \
     '' \
-    "  git log --oneline -5 origin/$BASE" \
-    "  ./scripts/finish.sh --cleanup --branch $BRANCH --base $BASE")
+    "  git log --oneline -5 $(shell_quote "origin/$BASE")" \
+    "  ./scripts/finish.sh --cleanup --branch $(shell_quote "$BRANCH") --base $(shell_quote "$BASE")")
 
   if [ "$rc" -ne 0 ]; then
     stop \
@@ -1919,7 +2060,7 @@ confirm_on_base() {
     'like this, and so does a commit this repository has never held. Read the SHA off the' \
     'log and re-run:' \
     '' \
-    "  git log --oneline -5 origin/$BASE"
+    "  git log --oneline -5 $(shell_quote "origin/$BASE")"
 
   git merge-base --is-ancestor "$sha" "origin/$BASE" 2>/dev/null || stop \
     "the squashed commit is not on origin/$BASE" \
@@ -1936,12 +2077,22 @@ LOCAL_TIP=''      # what refs/heads/<branch> names here, empty when there is no 
 REMOTE_TIP=''     # what the branch is on origin, empty when origin does not have it
 UNLANDED_FROM=''  # the newest commit whose successors undo work the base holds
 
+# Prints what refs/heads/$1 names on origin, or nothing when origin does not have it. Fails
+# when origin cannot be read, leaving git's words in $ERR_FILE. ls-remote matches a name by
+# its last components, so other/feat/x answers for feat/x: the full ref is asked for, and
+# compared.
+remote_tip() {
+  local out
+  out=$(git ls-remote origin "refs/heads/$1" 2>"$ERR_FILE") || return 1
+  printf '%s\n' "$out" | awk -v ref="refs/heads/$1" '$2 == ref { print $1 }'
+}
+
 # Reads both tips of a branch, origin's from origin itself. An origin that cannot be read
 # is a stop: unknown is not gone.
 read_tips() {
-  local branch="$1" out said
+  local branch="$1" said
   LOCAL_TIP=$(git rev-parse --verify -q "refs/heads/$branch^{commit}" 2>/dev/null || true)
-  if ! out=$(git ls-remote origin "refs/heads/$branch" 2>"$ERR_FILE"); then
+  if ! REMOTE_TIP=$(remote_tip "$branch"); then
     said=$(git_said)
     stop \
       "origin could not be read to say whether it still has $branch" \
@@ -1949,7 +2100,6 @@ read_tips() {
       'the remote branch may hold commits nobody here has seen, so nothing is deleted on a' \
       'guess. Fix the connection and re-run'
   fi
-  REMOTE_TIP=$(printf '%s\n' "$out" | awk -v ref="refs/heads/$branch" '$2 == ref { print $1 }')
   if [ -n "$REMOTE_TIP" ] && ! git cat-file -e "$REMOTE_TIP^{commit}" 2>/dev/null; then
     stop \
       "origin/$branch holds a commit this checkout does not have" \
@@ -1957,7 +2107,7 @@ read_tips() {
       'someone pushed it after the fetch above, or this clone does not fetch that branch.' \
       'Fetch it, then re-run:' \
       '' \
-      "  git fetch origin $branch"
+      "  git fetch origin $(shell_quote "$branch")"
   fi
 }
 
@@ -2052,7 +2202,7 @@ confirm_tip_landed() {
     "This also fires when origin/$BASE has edited the same lines since the work landed: the" \
     'two read alike from here. Have someone look at what the branch still changes:' \
     '' \
-    "  git diff origin/$BASE...$(git rev-parse --short "$tip")" \
+    "  git diff $(shell_quote "origin/$BASE...$(git rev-parse --short "$tip")")" \
     '' \
     'Once they have, and the work is there, delete the branch by hand'
 }
@@ -2090,12 +2240,15 @@ confirm_landed() {
 # proved. A tip that has gone holds nothing to lose.
 confirm_unmoved() {
   local branch="$1" which="$2" was="$LOCAL_TIP" now
+  local proven="$LOCAL_TIP"
   if [ "$which" = 'local' ]; then
     now=$(git -C "$PRIMARY" rev-parse --verify -q "refs/heads/$branch^{commit}" 2>/dev/null || true)
   else
     was="$REMOTE_TIP"
     read_tips "$branch"
     now="$REMOTE_TIP"
+    # read_tips reads the local tip again too, and what it finds there is not proven.
+    LOCAL_TIP="$proven"
   fi
   [ -z "$now" ] || [ "$now" = "$was" ] || stop \
     "the $which branch $branch moved while this was running" \
@@ -2125,8 +2278,8 @@ remove_worktree_for() {
     plain "  $wt"
     plain '  a lock means something else owns this worktree'"'"'s lifecycle. If that is a Claude Code'
     plain '  session, leave it through the session rather than from here. Otherwise:'
-    plain "    git -C \"$PRIMARY\" worktree unlock \"$wt\""
-    plain "    git -C \"$PRIMARY\" worktree remove \"$wt\""
+    plain "    git -C $(shell_quote "$PRIMARY") worktree unlock $(shell_quote "$wt")"
+    plain "    git -C $(shell_quote "$PRIMARY") worktree remove $(shell_quote "$wt")"
     add_cleanup 'worktree left in place (locked)'
     return 1
   fi
@@ -2159,7 +2312,7 @@ remove_worktree_for() {
     printf '  %sworktree could not be removed%s\n' "$YELLOW" "$RESET"
     plain "  $wt"
     plain '  git refuses when a worktree has modified or untracked files in it. Look, then:'
-    plain "    git -C \"$PRIMARY\" worktree remove \"$wt\""
+    plain "    git -C $(shell_quote "$PRIMARY") worktree remove $(shell_quote "$wt")"
     plain '  do not add --force without looking - it deletes whatever is in there'
     add_cleanup 'worktree not removed'
     return 1
@@ -2172,7 +2325,7 @@ remove_worktree_for() {
   plain '  the checkout is gone and git no longer lists it. What is left is a directory that'
   plain '  something held open - on Windows, any process sitting in it, including the shell'
   plain '  this ran from. Leave that directory, look at what is in it, then delete it:'
-  plain "    rmdir \"$wt\""
+  plain "    rmdir $(shell_quote "$wt")"
   plain '  git worktree remove does not apply to it any more: it is not a worktree'
   add_cleanup 'worktree emptied, directory left behind'
   return 1
@@ -2221,15 +2374,12 @@ update_local_base() {
   add_cleanup "$BASE not updated (primary checkout is on $x)"
 }
 
-# What origin says about a branch: present, gone, or unknown. `git ls-remote` prints
-# nothing to stdout both when the branch is absent and when the read itself fails, so the
-# exit code is what separates them: an empty answer from a failed read is not a retired
-# claim. Read-only, so --dry-run does not gate it.
+# What origin says about a branch: present, gone, or unknown. A failed read is not a
+# retired claim, so it is never reported as gone. Read-only, so --dry-run does not gate it.
 remote_branch_state() {
-  local out rc=0
-  out=$(git ls-remote --heads origin "$1" 2>/dev/null) || rc=$?
-  if [ "$rc" -ne 0 ]; then printf 'unknown'
-  elif [ -n "$out" ]; then printf 'present'
+  local tip
+  if ! tip=$(remote_tip "$1"); then printf 'unknown'
+  elif [ -n "$tip" ]; then printf 'present'
   else printf 'gone'
   fi
 }
@@ -2279,8 +2429,7 @@ delete_local_branch() {
 #
 # Origin is read before anything is said about it, and read again after a delete that
 # failed, so that every note below is what origin answers rather than what this run
-# expected. The capability gate is second for the same reason: it says what this session
-# can do, and a branch GitHub has already retired needs nothing done to it.
+# expected: whether this session may delete a branch is learned by asking, not assumed.
 delete_remote_branch() {
   local branch="$1" state
   state=$(remote_branch_state "$branch")
@@ -2288,19 +2437,6 @@ delete_remote_branch() {
   if [ "$state" = 'gone' ]; then
     fine 'remote branch already gone'
     add_cleanup 'remote branch already gone'
-    return 0
-  fi
-
-  if [ "$CAP_REMOTE_BRANCH_DEL" -eq 0 ]; then
-    if [ "$state" = 'unknown' ]; then
-      fine 'remote branch not deleted - this session cannot delete it (see env-capabilities),'
-      fine 'and origin could not be read to say whether it is still there. Read it yourself:'
-      fine "  git ls-remote --heads origin $branch"
-      add_cleanup 'remote branch not deleted (no route to delete it here, origin unreadable)'
-      return 0
-    fi
-    fine 'remote branch left - this session cannot delete it (see env-capabilities)'
-    add_cleanup 'remote branch left (no route to delete it here)'
     return 0
   fi
 
@@ -2328,7 +2464,7 @@ delete_remote_branch() {
     *)
       fine "remote branch $branch could not be deleted, and origin could not be read to say"
       fine 'whether it is still there. Read it before reporting the claim retired:'
-      fine "  git ls-remote --heads origin $branch"
+      fine "  git ls-remote origin $(shell_quote "refs/heads/$branch")"
       add_cleanup 'remote branch not deleted (origin unreadable)'
       ;;
   esac
@@ -2372,8 +2508,8 @@ do_cleanup() {
 
 report_block() {
   local touches shortstat plus minus count
-  touches=$(git diff --name-only "$SQUASH_SHA~1...$SQUASH_SHA" 2>/dev/null | head -8 | paste -sd, - | sed 's/,/, /g' || true)
-  count=$(git diff --name-only "$SQUASH_SHA~1...$SQUASH_SHA" 2>/dev/null | wc -l | tr -d ' ' || echo 0)
+  touches=$(diff_paths "$SQUASH_SHA~1...$SQUASH_SHA" 2>/dev/null | head -8 | paste -sd, - | sed 's/,/, /g' || true)
+  count=$(diff_paths "$SQUASH_SHA~1...$SQUASH_SHA" 2>/dev/null | wc -l | tr -d ' ' || echo 0)
   [ "${count:-0}" -gt 8 ] && touches="$touches (+$((count - 8)) more)"
   shortstat=$(git diff --shortstat "$SQUASH_SHA~1...$SQUASH_SHA" 2>/dev/null || true)
   plus=$(printf '%s' "$shortstat" | grep -oE '[0-9]+ insertion' | grep -oE '[0-9]+' || echo 0)
@@ -2491,9 +2627,10 @@ EOF
     echo ''
     plain 'Next, when you have read the above and you are satisfied:'
     if [ -n "$FLAGGED" ]; then
-      printf '  %s./scripts/finish.sh --pr --testing "<what you actually ran>" --acknowledge "%s"%s\n' \
-        "$BOLD" "$(printf '%s\n' "$FLAGGED" | awk '!seen[$0]++' | paste -sd, -)" "$RESET"
-      fine '--acknowledge names the flagged paths above - only the ones you have looked at'
+      printf '  %s./scripts/finish.sh --pr --testing "<what you actually ran>" --acknowledge "<path,...>"%s\n' \
+        "$BOLD" "$RESET"
+      fine '--acknowledge names the flagged paths above - only the ones you have looked at:'
+      printf '%s\n' "$FLAGGED" | awk '!seen[$0]++' | while IFS= read -r f; do fine "  $f"; done
     else
       printf '  %s./scripts/finish.sh --pr --testing "<what you actually ran>"%s\n' "$BOLD" "$RESET"
     fi
@@ -2525,6 +2662,7 @@ EOF
   fi
 
   check_acknowledgements
+  read_existing_pr
   update_from_base
   run git push -u origin "$BRANCH" || stop \
     'git push was rejected' \
