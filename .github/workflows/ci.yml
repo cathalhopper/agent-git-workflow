@@ -12,13 +12,113 @@ on:
 permissions:
   contents: read
 
+env:
+  PESTER_VERSION: 5.7.1
+  PSSCRIPTANALYZER_VERSION: 1.23.0
+  SHELLCHECK_VERSION: v0.12.0
+  SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: install the linters
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/shellcheck.tar.xz" \
+            "https://github.com/koalaman/shellcheck/releases/download/$SHELLCHECK_VERSION/shellcheck-$SHELLCHECK_VERSION.linux.x86_64.tar.xz"
+          echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP/bin" --strip-components=1
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          pwsh -NoProfile -Command 'Install-Module PSScriptAnalyzer -RequiredVersion $env:PSSCRIPTANALYZER_VERSION -Force -Scope CurrentUser -ErrorAction Stop'
       # ubuntu-latest carries pwsh, so the PowerShell half of every script pair is
       # parsed here even when the change was written on a machine without it.
       - run: bash .github/check.sh
+
+  # tests/README.md describes what these three run.
+  bash:
+    name: finish.sh, ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux bash 5, os: ubuntu-latest, bash: /usr/bin/bash, version: '5.' }
+          - { name: macOS bash 3.2, os: macos-latest, bash: /bin/bash, version: '3.2.' }
+    env:
+      TEST_BASH: ${{ matrix.bash }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bats-core/bats-core
+          ref: 3bca150ec86275d6d9d5a4fd7d48ab8b6c6f3d87 # v1.13.0
+          path: .bats
+      - name: the bash under test is the one this leg is for
+        run: |
+          "$TEST_BASH" -c 'echo "$BASH_VERSION, $(git --version), $(jq --version)"
+            case "$BASH_VERSION" in "$1"*) ;; *) exit 1 ;; esac' - '${{ matrix.version }}'
+      - run: .bats/bin/bats --timing tests/finish.bats
+
+  old-git:
+    name: finish.sh, git 2.34
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    timeout-minutes: 20
+    steps:
+      - name: install git and jq
+        run: apt-get update -qq && apt-get install -qq -y git jq > /dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bats-core/bats-core
+          ref: 3bca150ec86275d6d9d5a4fd7d48ab8b6c6f3d87 # v1.13.0
+          path: .bats
+      - name: the git under test is the one this leg is for
+        run: |
+          git --version
+          case "$(git --version)" in *' 2.34.'*) ;; *) exit 1 ;; esac
+      - run: .bats/bin/bats --timing tests/finish.bats
+
+  powershell:
+    name: finish.ps1, ${{ matrix.name }}${{ matrix.shard && format(' {0}', matrix.shard) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux pwsh 7, os: ubuntu-latest, shell: pwsh, version: 7 }
+          # Starting a process is slow on Windows, so each shell's scenarios are split three ways.
+          - { name: Windows pwsh 7, os: windows-latest, shell: pwsh, version: 7, shard: 1/3 }
+          - { name: Windows pwsh 7, os: windows-latest, shell: pwsh, version: 7, shard: 2/3 }
+          - { name: Windows pwsh 7, os: windows-latest, shell: pwsh, version: 7, shard: 3/3 }
+          - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell, version: 5, shard: 1/3 }
+          - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell, version: 5, shard: 2/3 }
+          - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell, version: 5, shard: 3/3 }
+    env:
+      TEST_SHARD: ${{ matrix.shard }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: install Pester
+        run: Install-Module Pester -RequiredVersion $env:PESTER_VERSION -Force -SkipPublisherCheck -Scope CurrentUser -ErrorAction Stop
+      - name: the PowerShell under test is the one this leg is for
+        run: |
+          "PowerShell $($PSVersionTable.PSVersion), $(git --version), $(jq --version)"
+          if ($PSVersionTable.PSVersion.Major -ne ${{ matrix.version }}) { exit 1 }
+      - name: run the scenarios
+        run: |
+          Import-Module Pester -RequiredVersion $env:PESTER_VERSION
+          $config = New-PesterConfiguration
+          $config.Run.Path = 'tests/finish.Tests.ps1'
+          $config.Run.Exit = $true
+          $config.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $config

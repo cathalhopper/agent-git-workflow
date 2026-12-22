@@ -24,6 +24,8 @@ cd "$(dirname "$0")/.."
 DOCS='docs/development'
 FAILURES=0
 SUMMARY=''
+SCRATCH=$(mktemp)
+trap 'rm -f "$SCRATCH"' EXIT
 
 # ------------------------------------------------------------------ reporting
 
@@ -39,6 +41,16 @@ record() {
     SKIP) printf '   SKIP: %s\n' "$3" ;;
     *)    printf '   ok: %s\n' "$3" ;;
   esac
+}
+
+# A step whose tool is not on this machine. In CI every tool is installed on purpose, so
+# there a missing one is a broken workflow rather than something to skip.
+missing_tool() {
+  if [ -n "${CI:-}" ]; then
+    record FAIL "$1" "$2 is not installed, and in CI it has to be"
+  else
+    record SKIP "$1" "$2 is not installed - CI runs this"
+  fi
 }
 
 # ------------------------------------------------------------------ helpers
@@ -119,7 +131,7 @@ fi
 step 'powershell syntax'
 ps_files=$(git ls-files '*.ps1' '*.ps1.example')
 if ! command -v pwsh >/dev/null 2>&1; then
-  record SKIP 'powershell syntax' 'pwsh is not on PATH - CI parses these on ubuntu-latest'
+  missing_tool 'powershell syntax' 'pwsh'
 else
   ps_list=$(printf '%s' "$ps_files" | tr '\n' ';')
   if out=$(pwsh -NoProfile -NonInteractive -Command "
@@ -294,6 +306,46 @@ if [ -n "$overrides" ]; then
   record FAIL 'no override flag' 'a finish script accepts an override flag'
 else
   record OK 'no override flag' 'neither finish script accepts one'
+fi
+
+# ------------------------------------------------------------------ 8. lint
+
+step 'shellcheck'
+shell_files() {
+  git ls-files '*.sh' '*.sh.example' '*.bats' tests/fakes | grep -v '\.cs$'
+}
+
+if ! command -v shellcheck >/dev/null 2>&1; then
+  missing_tool 'shellcheck' 'shellcheck'
+elif shell_files | tr '\n' '\0' | xargs -0 shellcheck -x -S warning -f gcc > "$SCRATCH" 2>&1; then
+  record OK 'shellcheck' "$(shell_files | wc -l | tr -d ' ') files, no warnings"
+else
+  sed 's/^/     /' "$SCRATCH"
+  record FAIL 'shellcheck' 'a shell file has a warning'
+fi
+
+step 'PSScriptAnalyzer'
+# .github/PSScriptAnalyzerSettings.psd1 names each excluded rule and the reason for it.
+if ! command -v pwsh >/dev/null 2>&1; then
+  missing_tool 'PSScriptAnalyzer' 'pwsh'
+elif [ -z "$(pwsh -NoProfile -NonInteractive -Command '(Get-Module -ListAvailable PSScriptAnalyzer).Name')" ]; then
+  missing_tool 'PSScriptAnalyzer' 'the PSScriptAnalyzer module'
+elif git ls-files '*.ps1' '*.ps1.example' | pwsh -NoProfile -NonInteractive -Command '
+    $ErrorActionPreference = "Stop"
+    Import-Module PSScriptAnalyzer
+    $found = @(foreach ($path in $input) {
+      # The analyzer opens nothing named .example, so those go to it as text.
+      $what = if ($path -like "*.example") { @{ ScriptDefinition = Get-Content -Raw -LiteralPath $path } } else { @{ Path = $path } }
+      Invoke-ScriptAnalyzer @what -Settings .github/PSScriptAnalyzerSettings.psd1 |
+        ForEach-Object { "{0}:{1}: {2} {3}" -f $path, $_.Line, $_.RuleName, $_.Message }
+    })
+    $found
+    if ($found.Count) { exit 1 }
+  ' > "$SCRATCH" 2>&1; then
+  record OK 'PSScriptAnalyzer' "$(git ls-files '*.ps1' '*.ps1.example' | wc -l | tr -d ' ') files, no warnings"
+else
+  sed 's/^/     /' "$SCRATCH"
+  record FAIL 'PSScriptAnalyzer' 'a PowerShell file has a warning'
 fi
 
 # ------------------------------------------------------------------ summary
