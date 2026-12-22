@@ -58,6 +58,9 @@
 #     git worktree prune
 #     git branch -D <branch>
 #
+#   Proving that a branch landed also runs git merge-tree and git commit-tree. Both write
+#   objects that no ref reaches, and move no ref, no index and no working tree.
+#
 #   No command this script runs forces, rebases, resets or stashes. The words themselves
 #   appear further down, in comments and in the messages that refuse those actions, so the
 #   audit is a grep and a read of each hit:
@@ -577,6 +580,33 @@ EOF
 
 # --------------------------------------------------------------------------- context
 
+# git merge-tree --write-tree, which cleanup proves a branch landed with, arrived in 2.38.
+GIT_NEEDS='2.38'
+
+# Runs before repo_context, whose own commands an old enough git rejects. Only the first
+# two numbers are read, so "2.39.3 (Apple Git-146)" and "2.47.1.windows.1" both parse.
+check_git_version() {
+  local said version major minor
+  said=$(git --version 2>/dev/null || true)
+  version=$(printf '%s\n' "$said" | sed -n '1s/^[^0-9]*\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
+  [ -n "$version" ] || stop \
+    "git's version could not be read" \
+    ${said:+"git --version said: $said"} \
+    "this script needs git $GIT_NEEDS or newer on PATH. docs/development/setting-up.md" \
+    'section 3.1 has the install commands'
+
+  major="${version%%.*}"
+  minor="${version#*.}"
+  if [ "$major" -lt "${GIT_NEEDS%%.*}" ] ||
+     { [ "$major" -eq "${GIT_NEEDS%%.*}" ] && [ "$minor" -lt "${GIT_NEEDS#*.}" ]; }; then
+    stop \
+      "git $version is too old: this script needs $GIT_NEEDS or newer" \
+      "git --version said: $said" \
+      'cleanup proves a branch landed with git merge-tree --write-tree, which an older git' \
+      'does not have. docs/development/setting-up.md section 3.1 has the install commands'
+  fi
+}
+
 IN_WORKTREE=0
 PRIMARY=''
 WT_PATH=''
@@ -585,6 +615,7 @@ ROOT=''
 BRANCH=''
 BASE=''
 BASE_WHY=''
+BASE_FROM='HEAD'  # the commit the base is resolved from. --cleanup sets the tip of its branch
 RESOLVED_DEFAULT=''
 BASE_NOTES=''     # newline separated, printed by preflight under the base line
 
@@ -751,7 +782,7 @@ EOF
   local contained='' n_contained=0
   while IFS= read -r alt; do
     [ -n "$alt" ] || continue
-    if git merge-base --is-ancestor "refs/remotes/origin/$alt" HEAD 2>/dev/null; then
+    if git merge-base --is-ancestor "refs/remotes/origin/$alt" "$BASE_FROM" 2>/dev/null; then
       contained="${contained}${contained:+$'\n'}$alt"
       n_contained=$((n_contained + 1))
     fi
@@ -765,7 +796,7 @@ EOF
     return 0
   fi
 
-  if [ "$n_contained" -eq 0 ] && git merge-base --is-ancestor "refs/remotes/origin/$default" HEAD 2>/dev/null; then
+  if [ "$n_contained" -eq 0 ] && git merge-base --is-ancestor "refs/remotes/origin/$default" "$BASE_FROM" 2>/dev/null; then
     BASE="$default"
     BASE_WHY='the default branch'
     return 0
@@ -778,7 +809,7 @@ EOF
   [ "$n_contained" -gt 1 ] && pool="$contained"
   while IFS= read -r alt; do
     [ -n "$alt" ] || continue
-    n=$(git rev-list --count "refs/remotes/origin/$alt..HEAD")
+    n=$(git rev-list --count "refs/remotes/origin/$alt..$BASE_FROM")
     if [ -z "$best_n" ] || [ "$n" -lt "$best_n" ]; then
       best="$alt"; best_n="$n"; tie=0
     elif [ "$n" -eq "$best_n" ]; then
@@ -848,7 +879,7 @@ check_cut_from() {
     case "$seen" in *" $other "*) continue ;; esac
     seen="$seen $other "
     git rev-parse --verify -q "refs/remotes/origin/$other" >/dev/null 2>&1 || continue
-    fork=$(git merge-base HEAD "refs/remotes/origin/$other" 2>/dev/null || true)
+    fork=$(git merge-base "$BASE_FROM" "refs/remotes/origin/$other" 2>/dev/null || true)
     [ -n "$fork" ] || continue
     git merge-base --is-ancestor "$fork" "refs/remotes/origin/$BASE" 2>/dev/null && continue
     stop \
@@ -871,6 +902,7 @@ EOF
 CLAIM_SHA=''
 CLAIM_SUBJECT=''
 CLAIM_BODY=''
+CLAIM_AUTHOR=''
 SCOPE=''
 CLAIM_TOUCHES=''
 COMMITS=0
@@ -884,6 +916,49 @@ claim_field() {
     inblock && !NF      { exit }
     END                 { if (buf != "") print buf }
   '
+}
+
+# Stops unless you created the branch whose tip is $1, any name git resolves to a commit.
+# The claim commit is the first commit off the base branch, and its author is the owner;
+# a branch from before the workflow has no claim commit, and its first commit is read the
+# same way. Sets CLAIM_*. Preflight and cleanup both call it, so neither merges nor deletes
+# a branch the other would refuse.
+check_owner() {
+  local tip="$1" me_name me_email me
+  me_name=$(git config user.name || true)
+  me_email=$(git config user.email || true)
+  me="$me_name <$me_email>"
+
+  if [ -z "$me_name" ] || [ -z "$me_email" ]; then
+    stop \
+      'your git identity is not set' \
+      'the claim-commit author check cannot run without it:' \
+      '  git config --global user.name "Your Name"' \
+      '  git config --global user.email "you@example.com"'
+  fi
+
+  CLAIM_SHA=$(git rev-list --reverse --topo-order "origin/$BASE..$tip" | sed -n '1p')
+  [ -n "$CLAIM_SHA" ] || stop \
+    'cannot tell who created this branch' \
+    "origin/$BASE ($BASE_WHY) already contains its tip:" \
+    "  $(git log -1 --format='%h %s' "$tip")" \
+    'so there is no claim commit to read the owner from, and this script does not guess.' \
+    'If the base is wrong, name it with --base. If you know the branch is yours, git deletes' \
+    'a branch the base contains without being forced:  git branch -d <branch>'
+  CLAIM_SUBJECT=$(git log -1 --format='%s' "$CLAIM_SHA")
+  CLAIM_BODY=$(git log -1 --format='%B' "$CLAIM_SHA")
+  CLAIM_AUTHOR=$(git log -1 --format='%an <%ae>' "$CLAIM_SHA")
+
+  if [ "$CLAIM_AUTHOR" != "$me" ]; then
+    stop \
+      'you did not create this branch' \
+      "the claim commit was written by $CLAIM_AUTHOR" \
+      "you are $me" \
+      "the claim commit is the first commit after origin/$BASE ($BASE_WHY)" \
+      '' \
+      "finishing someone else's work is their decision and their timing - they may know" \
+      'something about it that you do not. Tell them it looks ready and wait'
+  fi
 }
 
 preflight() {
@@ -941,35 +1016,7 @@ preflight() {
       'there is nothing here to finish'
   fi
 
-  # The claim commit is the first commit off the base branch.
-  CLAIM_SHA=$(git rev-list --reverse --topo-order "origin/$BASE..HEAD" | sed -n '1p')
-  CLAIM_SUBJECT=$(git log -1 --format='%s' "$CLAIM_SHA")
-  CLAIM_BODY=$(git log -1 --format='%B' "$CLAIM_SHA")
-
-  local claim_author me_name me_email me
-  claim_author=$(git log -1 --format='%an <%ae>' "$CLAIM_SHA")
-  me_name=$(git config user.name || true)
-  me_email=$(git config user.email || true)
-  me="$me_name <$me_email>"
-
-  if [ -z "$me_name" ] || [ -z "$me_email" ]; then
-    stop \
-      'your git identity is not set' \
-      'the claim-commit author check cannot run without it:' \
-      '  git config --global user.name "Your Name"' \
-      '  git config --global user.email "you@example.com"'
-  fi
-
-  if [ "$claim_author" != "$me" ]; then
-    stop \
-      'you did not create this branch' \
-      "the claim commit was written by $claim_author" \
-      "you are $me" \
-      "the claim commit is the first commit after origin/$BASE ($BASE_WHY)" \
-      '' \
-      "finishing someone else's work is their decision and their timing - they may know" \
-      'something about it that you do not. Tell them it looks ready and wait'
-  fi
+  check_owner HEAD
 
   SCOPE="$SCOPE_ARG"
   if [ -z "$SCOPE" ]; then
@@ -1028,7 +1075,7 @@ preflight() {
   fi
   fine "commits       $COMMITS ahead of origin/$BASE"
   fine "claim         $CLAIM_SUBJECT"
-  fine "author        $claim_author"
+  fine "author        $CLAIM_AUTHOR"
   [ -n "$GH_LOGIN" ] && fine "github        $GH_LOGIN"
   if [ "$IN_WORKTREE" -eq 1 ]; then
     fine "worktree      $WT_PATH"
@@ -1714,6 +1761,7 @@ resolve_check_state() {
 }
 
 SQUASH_SHA=''
+MERGED_HEAD=''    # the branch commit a merged pull request squashed, when gh named one
 
 merge_pull_request() {
   CUR_SECTION=5
@@ -1828,14 +1876,13 @@ EOF
   merged=$(gh pr view "$PR_NUMBER" --json mergeCommit --jq '.mergeCommit.oid' 2>"$ERR_FILE") || rc=$?
   gh_said=$(gh_error)
   # Both stops below end the same way: the merge is done either way, and what the
-  # operator does next is the same read and the same cleanup run.
+  # operator does next is the same cleanup run, which proves for itself what landed.
   local tail
   tail=$(printf '%s\n' \
-    'Nothing has been deleted, and nothing will be until the log confirms the work landed.' \
-    'Read the squashed commit off the log and finish the cleanup with it:' \
+    'Nothing has been deleted. Confirm the squashed commit is on the log, then finish:' \
     '' \
     "  git log --oneline -5 origin/$BASE" \
-    "  ./scripts/finish.sh --cleanup --branch $BRANCH --sha <commit>")
+    "  ./scripts/finish.sh --cleanup --branch $BRANCH --base $BASE")
 
   if [ "$rc" -ne 0 ]; then
     stop \
@@ -1851,12 +1898,16 @@ EOF
     'gh answered, and the answer held no merge commit.' \
     "$tail"
 
-  confirm_landed "$SQUASH_SHA"
+  confirm_on_base "$SQUASH_SHA"
+  MERGED_HEAD="$headoid"
 }
 
 # ------------------------------------------------------------ section 6: clean up
 
-confirm_landed() {
+# Stops unless the squashed commit $1 is on origin/$BASE. It says that commit is there and
+# nothing about any branch: every commit already on the base passes. confirm_landed is the
+# proof cleanup rests on.
+confirm_on_base() {
   local sha="$1"
   # `git merge-base --is-ancestor` exits non-zero both for "not an ancestor" and for a name
   # that resolves to nothing, so whether the commit exists is settled first. A --sha with a
@@ -1879,6 +1930,178 @@ confirm_landed() {
 
   good "confirmed $(git rev-parse --short "$sha") is on origin/$BASE"
   git log --oneline -3 "origin/$BASE" | sed 's/^/    /'
+}
+
+LOCAL_TIP=''      # what refs/heads/<branch> names here, empty when there is no local branch
+REMOTE_TIP=''     # what the branch is on origin, empty when origin does not have it
+UNLANDED_FROM=''  # the newest commit whose successors undo work the base holds
+
+# Reads both tips of a branch, origin's from origin itself. An origin that cannot be read
+# is a stop: unknown is not gone.
+read_tips() {
+  local branch="$1" out said
+  LOCAL_TIP=$(git rev-parse --verify -q "refs/heads/$branch^{commit}" 2>/dev/null || true)
+  if ! out=$(git ls-remote origin "refs/heads/$branch" 2>"$ERR_FILE"); then
+    said=$(git_said)
+    stop \
+      "origin could not be read to say whether it still has $branch" \
+      ${said:+"git said:"} ${said:+"$said"} \
+      'the remote branch may hold commits nobody here has seen, so nothing is deleted on a' \
+      'guess. Fix the connection and re-run'
+  fi
+  REMOTE_TIP=$(printf '%s\n' "$out" | awk -v ref="refs/heads/$branch" '$2 == ref { print $1 }')
+  if [ -n "$REMOTE_TIP" ] && ! git cat-file -e "$REMOTE_TIP^{commit}" 2>/dev/null; then
+    stop \
+      "origin/$branch holds a commit this checkout does not have" \
+      "  commit  $REMOTE_TIP" \
+      'someone pushed it after the fetch above, or this clone does not fetch that branch.' \
+      'Fetch it, then re-run:' \
+      '' \
+      "  git fetch origin $branch"
+  fi
+}
+
+# Prints the tree that merging $2 into $1 gives, and fails where they conflict. Every
+# merge driver this repository configures, and the built-in union one, is replaced by one
+# that conflicts: a driver that keeps one side answers "nothing would change" for work
+# that never landed.
+merged_tree() {
+  local ours="$1" theirs="$2" driver out
+  set --
+  while IFS= read -r driver; do
+    [ -n "$driver" ] || continue
+    set -- "$@" -c "$driver=false"
+  done <<EOF
+merge.union.driver
+$(git config --name-only --get-regexp '^merge\..*\.driver$' || true)
+EOF
+  out=$(git "$@" merge-tree --write-tree "$ours" "$theirs" 2>/dev/null) || return 1
+  printf '%s' "${out%%$'\n'*}"
+}
+
+# True when merging $1 into origin/$BASE would change nothing. A squash gives the work a
+# new SHA, so the content is what is compared.
+content_on_base() {
+  local tree
+  tree=$(merged_tree "origin/$BASE" "$1") || return 1
+  [ "$tree" = "$(git rev-parse "origin/$BASE^{tree}")" ]
+}
+
+# True when no commit on $1 takes back work origin/$BASE holds. content_on_base alone
+# misses that: against the fork point, a line changed and then changed back reads as never
+# touched. So the branch's own steps are replayed onto the base from each of its commits.
+nothing_undone() {
+  local tip="$1" want fork steps c ours tree
+  want=$(git rev-parse "origin/$BASE^{tree}")
+  fork=$(git merge-base "origin/$BASE" "$tip") || return 1
+  steps=$(git rev-list --topo-order --ancestry-path "$fork..$tip") || return 1
+  while IFS= read -r c; do
+    [ -n "$c" ] && [ "$c" != "$tip" ] || continue
+    # A commit holding the base's files with $c as its only parent makes $c the fork point.
+    ours=$(git commit-tree "$want" -p "$c" -m 'finish: probe' 2>/dev/null) || return 1
+    tree=$(merged_tree "$ours" "$tip") || tree=''
+    if [ "$tree" != "$want" ]; then UNLANDED_FROM="$c"; return 1; fi
+  done <<EOF
+$steps
+EOF
+}
+
+# True when the pull request gh named merged commit $1, as its head or on the way to it.
+in_merged_head() {
+  [ -n "$MERGED_HEAD" ] && git merge-base --is-ancestor "$1" "$MERGED_HEAD" 2>/dev/null
+}
+
+# Prints the commits on $1 that are not proven to have landed, newest first: those after
+# the commit the pull request merged, or else after the newest one whose content landed.
+unlanded_commits() {
+  local tip="$1" from="$UNLANDED_FROM" c total
+  if [ -z "$from" ] && [ -n "$MERGED_HEAD" ] && [ "$MERGED_HEAD" != "$tip" ] &&
+     git merge-base --is-ancestor "$MERGED_HEAD" "$tip" 2>/dev/null; then
+    from="$MERGED_HEAD"
+  fi
+  if [ -z "$from" ]; then
+    while IFS= read -r c; do
+      [ -n "$c" ] && [ "$c" != "$tip" ] || continue
+      if content_on_base "$c"; then from="$c"; break; fi
+    done <<EOF
+$(git rev-list --first-parent "origin/$BASE..$tip")
+EOF
+  fi
+  git log -20 --format='  %h %s' "$tip" --not "origin/$BASE" ${from:+"$from"}
+  total=$(git rev-list --count "$tip" --not "origin/$BASE" ${from:+"$from"})
+  [ "$total" -le 20 ] || printf '  and %s more\n' "$((total - 20))"
+}
+
+# Stops unless the content of commit $1 is on origin/$BASE. $2 names the branch for people.
+confirm_tip_landed() {
+  local tip="$1" name="$2"
+  UNLANDED_FROM=''
+  if content_on_base "$tip"; then
+    # A commit the pull request merged landed as it stands, so only one it did not merge
+    # can have undone anything since.
+    if in_merged_head "$tip" || nothing_undone "$tip"; then return 0; fi
+  fi
+  stop \
+    "$name holds work that is not proven to be on origin/$BASE" \
+    'these commits are not proven to have landed:' \
+    "$(unlanded_commits "$tip")" \
+    '' \
+    "Applying them to origin/$BASE would change it or conflict, so deleting the branch could" \
+    'destroy them. New work lands through its own pull request.' \
+    '' \
+    "This also fires when origin/$BASE has edited the same lines since the work landed: the" \
+    'two read alike from here. Have someone look at what the branch still changes:' \
+    '' \
+    "  git diff origin/$BASE...$(git rev-parse --short "$tip")" \
+    '' \
+    'Once they have, and the work is there, delete the branch by hand'
+}
+
+# Everything that must hold before cleanup deletes a branch: both tips can be read, every
+# tip is yours, and the content of every tip is on the base. It changes nothing, and
+# nothing is changed before it.
+confirm_landed() {
+  local branch="$1"
+  read_tips "$branch"
+  [ -n "$LOCAL_TIP$REMOTE_TIP" ] || stop \
+    "there is no branch called $branch, here or on origin" \
+    'there is nothing to clean up. Check the name:  git branch --all'
+
+  [ -z "$LOCAL_TIP" ] || check_owner "$LOCAL_TIP"
+  [ -z "$REMOTE_TIP" ] || [ "$REMOTE_TIP" = "$LOCAL_TIP" ] || check_owner "$REMOTE_TIP"
+
+  # Every commit on it is empty, so the content checks below would pass with nothing to
+  # check: this is a claim whose work has not started.
+  if [ -z "$(git log --format= --name-only ${LOCAL_TIP:+"$LOCAL_TIP"} ${REMOTE_TIP:+"$REMOTE_TIP"} --not "origin/$BASE")" ] &&
+     ! in_merged_head "${LOCAL_TIP:-$REMOTE_TIP}"; then
+    stop \
+      "$branch holds a claim and no work" \
+      'none of its commits changes a file, so nothing on it can be shown to have landed.' \
+      'If the claim is abandoned, delete the branch by hand'
+  fi
+
+  [ -z "$LOCAL_TIP" ] || confirm_tip_landed "$LOCAL_TIP" "the local branch $branch"
+  [ -z "$REMOTE_TIP" ] || [ "$REMOTE_TIP" = "$LOCAL_TIP" ] ||
+    confirm_tip_landed "$REMOTE_TIP" "origin/$branch"
+  good "confirmed the content of $branch is on origin/$BASE"
+}
+
+# Stops when the local or remote tip, whichever $2 names, is not the commit confirm_landed
+# proved. A tip that has gone holds nothing to lose.
+confirm_unmoved() {
+  local branch="$1" which="$2" was="$LOCAL_TIP" now
+  if [ "$which" = 'local' ]; then
+    now=$(git -C "$PRIMARY" rev-parse --verify -q "refs/heads/$branch^{commit}" 2>/dev/null || true)
+  else
+    was="$REMOTE_TIP"
+    read_tips "$branch"
+    now="$REMOTE_TIP"
+  fi
+  [ -z "$now" ] || [ "$now" = "$was" ] || stop \
+    "the $which branch $branch moved while this was running" \
+    "  proven to have landed  ${was:-(no branch)}" \
+    "  there                  $now" \
+    'it was not deleted. Re-run --cleanup, which reads the new commits'
 }
 
 SIMULATED_SWITCH=0
@@ -2113,10 +2336,11 @@ delete_remote_branch() {
 
 do_cleanup() {
   CUR_SECTION=6
-  section 'Cleaning up'
+  local branch="$BRANCH" on_branch=0
 
-  local branch="${BRANCH_ARG:-$BRANCH}"
-  local on_branch=0
+  section 'Confirming the work landed'
+  confirm_landed "$branch"
+
   [ "$(git -C "$PRIMARY" symbolic-ref -q --short HEAD 2>/dev/null || true)" = "$branch" ] && on_branch=1
 
   if [ "$on_branch" -eq 1 ]; then
@@ -2126,15 +2350,21 @@ do_cleanup() {
         'the branch cannot be deleted while it is checked out, and this script will not' \
         'stash or discard anything to make that possible. Decide what those changes are for'
     fi
+  fi
+
+  section 'Cleaning up'
+  if [ "$on_branch" -eq 1 ]; then
     run git -C "$PRIMARY" switch "$BASE" || stop "could not switch the primary checkout to $BASE"
     # A dry run printed the switch without making it. Plan the rest as the real run will
     # find things after it, rather than planning to remove the primary checkout.
     [ "$DRYRUN" -eq 1 ] && SIMULATED_SWITCH=1
   fi
 
+  confirm_unmoved "$branch" remote
   delete_remote_branch "$branch"
   remove_worktree_for "$branch" || true
   update_local_base
+  confirm_unmoved "$branch" local
   delete_local_branch "$branch"
 }
 
@@ -2178,6 +2408,7 @@ main() {
     printf '%sNothing else that changes anything will be executed.%s\n' "$YELLOW" "$RESET"
   fi
 
+  check_git_version
   repo_context
 
   if [ "$STAGE" = 'cleanup' ]; then
@@ -2186,31 +2417,44 @@ main() {
     [ -n "$BRANCH" ] || stop '--cleanup needs a branch: pass --branch <name>'
     safe_ref "$BRANCH" || { echo "not a valid branch name: $BRANCH" >&2; exit 2; }
     CUR_SECTION=6
-    resolve_base
-    load_capabilities
-
     fetch_all ''
 
-    local sha="$SHA_ARG" gh_said=''
-    if [ -z "$sha" ] && [ "$CAP_GH" -eq 1 ]; then
-      sha=$(gh pr view "$BRANCH" --json mergeCommit --jq '.mergeCommit.oid' 2>"$ERR_FILE" || true)
-      gh_said=$(gh_error)
-    fi
-    if [ -z "$sha" ] || [ "$sha" = 'null' ]; then
-      stop \
-        'cannot confirm this branch was merged' \
-        'there is no pull request for it with a merge commit, and no --sha was given.' \
-        ${gh_said:+"gh said: $gh_said"} \
-        'Nothing has been deleted and nothing will be: section 9 does not allow deleting a' \
-        'branch until the log has confirmed the work landed.' \
-        '' \
-        'If you know the squashed commit, name it:  --sha <commit>'
-    fi
-    safe_ref "$sha" || { echo "not a valid commit: $sha" >&2; exit 2; }
+    # The base is resolved from the branch being deleted, not from whatever this checkout
+    # is on, so the claim and the content are read against the base that branch was cut from.
+    read_tips "$BRANCH"
+    BASE_FROM="${LOCAL_TIP:-${REMOTE_TIP:-HEAD}}"
+    resolve_base
+    git rev-parse --verify -q "refs/remotes/origin/$BASE" >/dev/null 2>&1 || stop \
+      "origin/$BASE does not exist" \
+      'name the base branch with DEFAULT_BASE in scripts/workflow.conf'
+    ! is_base_branch "$BRANCH" || stop \
+      "$BRANCH is a base branch" \
+      'cleanup deletes a finished feature branch, and never a branch work lands on'
+    check_cut_from
+    load_capabilities
 
-    section 'Confirming the work landed'
-    confirm_landed "$sha"
-    SQUASH_SHA="$sha"
+    # Neither --sha nor what gh answers proves anything about this branch. --sha is checked
+    # and reported; gh supplies the commit its pull request merged, which narrows what
+    # confirm_landed has to replay and which commits a stop names.
+    if [ -n "$SHA_ARG" ]; then
+      safe_ref "$SHA_ARG" || { echo "not a valid commit: $SHA_ARG" >&2; exit 2; }
+      SQUASH_SHA="$SHA_ARG"
+    elif [ "$CAP_GH" -eq 1 ]; then
+      local pr pr_merge pr_head
+      pr=$(gh pr view "$BRANCH" --json mergeCommit,headRefOid \
+        --jq 'select(.mergeCommit != null) | [.mergeCommit.oid, .headRefOid] | @tsv' 2>/dev/null || true)
+      IFS=$'\t' read -r pr_merge pr_head <<EOF
+$pr
+EOF
+      if safe_ref "$pr_merge" && safe_ref "$pr_head"; then
+        SQUASH_SHA="$pr_merge"
+        MERGED_HEAD="$pr_head"
+      fi
+    fi
+    if [ -n "$SQUASH_SHA" ]; then
+      section 'Confirming the squashed commit'
+      confirm_on_base "$SQUASH_SHA"
+    fi
     do_cleanup
 
     section 'Done'
