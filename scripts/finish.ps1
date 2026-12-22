@@ -1520,45 +1520,69 @@ function Build-PrBody {
     return $lines
 }
 
-function New-PullRequest {
-    $script:CurSection = 4
-    Write-Head 'Opening the pull request'
+# Reads the pull request this branch already has into $script:PrNumber and $script:PrUrl,
+# and leaves both empty when there is none. Stops on one this run may not touch: opened by
+# someone else, or no longer open. Called before the branch is updated and pushed, so that
+# such a stop changes nothing, and again where the answer is acted on.
+function Read-ExistingPr {
+    $script:PrNumber = ''
+    $script:PrUrl    = ''
+    if ($script:CapGh -ne 1) { return }
 
     # @tsv, not a hand-built "\(.a)`t\(.b)" string: inside single quotes PowerShell does
     # not interpret backtick escapes, so the tab would reach jq as a literal backtick-t
     # and the whole expression would fail - leaving the script about to open a duplicate
     # pull request.
-    $existing = $null
-    if ($script:CapGh -eq 1) {
-        $existing = (Invoke-Quiet { gh pr view $script:BranchName --json number,state,url --jq '[.number,.state,.url]|@tsv' 2>$null }) | Select-Object -First 1
-    }
-    if ($script:CapGh -eq 1 -and $LASTEXITCODE -eq 0 -and $existing) {
-        $parts = $existing -split "`t"
-        $script:PrNumber = $parts[0]
-        $script:PrUrl    = $parts[2]
-        if ($parts[1] -eq 'OPEN') {
-            # Refresh the body rather than leaving it as it was. Touches and the diff
-            # counts are computed from the branch, so after another commit the old body
-            # is quietly wrong - and a stale Touches line is exactly what section 4 says
-            # the body exists to get right.
-            if (-not $script:PrTitle) { Build-PrTitle }
-            [void](Build-PrBody)
-            $rc = Invoke-Mutating 'gh' @('pr', 'edit', $script:PrNumber, '--body-file', $script:BodyFile)
-            if ($rc -ne 0) { Stop-Now "gh pr edit failed for pull request #$($script:PrNumber)" }
-            # Invoke-Mutating returns success under -DryRun without running anything, so
-            # this reports the push and the refresh only where they happened.
-            if ($DryRun) {
-                Write-Fine "pull request #$($script:PrNumber) is already open - not updated (dry run)"
-                Write-Fine 'a real run pushes the branch and refreshes its body'
-            } else {
-                Write-Good "pull request #$($script:PrNumber) already open - pushed the update and refreshed its body"
-            }
-            Write-Plain $script:PrUrl
-            return
-        }
+    $existing = @(Invoke-Quiet { gh pr view $script:BranchName --json number,state,url,author --jq '[.number,.state,.url,.author.login]|@tsv' 2>$null })
+    if ($LASTEXITCODE -ne 0 -or $existing.Count -eq 0 -or -not $existing[0]) { return }
+
+    $stageSection = $script:CurSection
+    $script:CurSection = 4
+    $parts  = "$($existing[0])" -split "`t"
+    $author = if ($parts.Count -gt 3) { $parts[3] } else { '' }
+    $script:PrNumber = $parts[0]
+    $script:PrUrl    = $parts[2]
+
+    if ($parts[1] -cne 'OPEN') {
         Stop-Now "a pull request already exists for this branch and its state is $($parts[1])" @(
             $script:PrUrl,
             'this script will not reopen it')
+    }
+
+    if ($author -cne $script:GhLogin) {
+        $by = if ($author) { $author } else { 'an unknown author' }
+        Stop-Now "pull request #$($script:PrNumber) was opened by $by, not by you ($($script:GhLogin))" @(
+            $script:PrUrl,
+            'this stage would push to its branch and rewrite its body. Never change a pull request',
+            'you did not open: tell its author what you have, and wait')
+    }
+    $script:CurSection = $stageSection
+}
+
+function New-PullRequest {
+    $script:CurSection = 4
+    Write-Head 'Opening the pull request'
+
+    Read-ExistingPr
+    if ($script:PrNumber) {
+        # Refresh the body rather than leaving it as it was. Touches and the diff
+        # counts are computed from the branch, so after another commit the old body
+        # is quietly wrong - and a stale Touches line is exactly what section 4 says
+        # the body exists to get right.
+        if (-not $script:PrTitle) { Build-PrTitle }
+        [void](Build-PrBody)
+        $rc = Invoke-Mutating 'gh' @('pr', 'edit', $script:PrNumber, '--body-file', $script:BodyFile)
+        if ($rc -ne 0) { Stop-Now "gh pr edit failed for pull request #$($script:PrNumber)" }
+        # Invoke-Mutating returns success under -DryRun without running anything, so
+        # this reports the push and the refresh only where they happened.
+        if ($DryRun) {
+            Write-Fine "pull request #$($script:PrNumber) is already open - not updated (dry run)"
+            Write-Fine 'a real run pushes the branch and refreshes its body'
+        } else {
+            Write-Good "pull request #$($script:PrNumber) already open - pushed the update and refreshed its body"
+        }
+        Write-Plain $script:PrUrl
+        return
     }
 
     if (-not $script:PrTitle) { Build-PrTitle }
@@ -2312,6 +2336,7 @@ try {
     }
 
     Test-Acknowledgements
+    Read-ExistingPr
     Update-FromBase
 
     $rc = Invoke-Mutating 'git' @('push', '-u', 'origin', $script:BranchName)

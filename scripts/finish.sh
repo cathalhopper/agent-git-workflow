@@ -1555,41 +1555,60 @@ EOF
   } > "$BODY_FILE"
 }
 
+# Reads the pull request this branch already has into PR_NUMBER and PR_URL, and leaves both
+# empty when there is none. Stops on one this run may not touch: opened by someone else, or
+# no longer open. Called before the branch is updated and pushed, so that such a stop
+# changes nothing, and again where the answer is acted on.
+read_existing_pr() {
+  local existing='' state author stage_section="$CUR_SECTION"
+  PR_NUMBER=''
+  PR_URL=''
+  [ "$CAP_GH" -eq 1 ] || return 0
+  existing=$(gh pr view "$BRANCH" --json number,state,url,author \
+    --jq '[.number,.state,.url,.author.login]|@tsv' 2>/dev/null) || existing=''
+  [ -n "$existing" ] || return 0
+  CUR_SECTION=4
+  IFS=$'\t' read -r PR_NUMBER state PR_URL author <<EOF
+$existing
+EOF
+
+  [ "$state" = 'OPEN' ] || stop \
+    "a pull request already exists for this branch and its state is $state" \
+    "$PR_URL" \
+    'this script will not reopen it'
+
+  [ "$author" = "$GH_LOGIN" ] || stop \
+    "pull request #$PR_NUMBER was opened by ${author:-an unknown author}, not by you ($GH_LOGIN)" \
+    "$PR_URL" \
+    'this stage would push to its branch and rewrite its body. Never change a pull request' \
+    'you did not open: tell its author what you have, and wait'
+  CUR_SECTION="$stage_section"
+}
+
 open_pull_request() {
   CUR_SECTION=4
   section 'Opening the pull request'
 
-  local existing st
-  existing=''
-  [ "$CAP_GH" -eq 1 ] && existing=$(gh pr view "$BRANCH" --json number,state,url --jq '[.number,.state,.url]|@tsv' 2>/dev/null || true)
-  if [ -n "$existing" ]; then
-    IFS=$'\t' read -r PR_NUMBER st PR_URL <<EOF
-$existing
-EOF
-    if [ "$st" = 'OPEN' ]; then
-      # Refresh the body rather than leaving it as it was. Touches and the diff counts
-      # are computed from the branch, so after another commit the old body is quietly
-      # wrong - and a stale Touches line is exactly what section 4 says the body exists
-      # to get right.
-      [ -n "$PR_TITLE" ] || build_title
-      build_pr_body
-      run gh pr edit "$PR_NUMBER" --body-file "$BODY_FILE" || stop \
-        "gh pr edit failed for pull request #$PR_NUMBER"
-      # run() returns success under --dry-run without running anything, so this reports
-      # the push and the refresh only where they happened.
-      if [ "$DRYRUN" -eq 1 ]; then
-        fine "pull request #$PR_NUMBER is already open - not updated (dry run)"
-        fine 'a real run pushes the branch and refreshes its body'
-      else
-        good "pull request #$PR_NUMBER already open - pushed the update and refreshed its body"
-      fi
-      plain "$PR_URL"
-      return 0
+  read_existing_pr
+  if [ -n "$PR_NUMBER" ]; then
+    # Refresh the body rather than leaving it as it was. Touches and the diff counts
+    # are computed from the branch, so after another commit the old body is quietly
+    # wrong - and a stale Touches line is exactly what section 4 says the body exists
+    # to get right.
+    [ -n "$PR_TITLE" ] || build_title
+    build_pr_body
+    run gh pr edit "$PR_NUMBER" --body-file "$BODY_FILE" || stop \
+      "gh pr edit failed for pull request #$PR_NUMBER"
+    # run() returns success under --dry-run without running anything, so this reports
+    # the push and the refresh only where they happened.
+    if [ "$DRYRUN" -eq 1 ]; then
+      fine "pull request #$PR_NUMBER is already open - not updated (dry run)"
+      fine 'a real run pushes the branch and refreshes its body'
+    else
+      good "pull request #$PR_NUMBER already open - pushed the update and refreshed its body"
     fi
-    stop \
-      "a pull request already exists for this branch and its state is $st" \
-      "$PR_URL" \
-      'this script will not reopen it'
+    plain "$PR_URL"
+    return 0
   fi
 
   [ -n "$PR_TITLE" ] || build_title
@@ -2270,6 +2289,7 @@ main() {
   fi
 
   check_acknowledgements
+  read_existing_pr
   update_from_base
   run git push -u origin "$BRANCH" || stop \
     'git push was rejected' \
