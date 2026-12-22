@@ -348,17 +348,26 @@ function Get-GhOutput {
     @($Lines | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
 }
 
+# The line of stderr an error record carries. A blank line arrives as a record holding
+# nothing, whose ToString() is the exception's type name, so the line is read from
+# TargetObject where that is set and from the exception's message where it is not.
+function Get-StderrText {
+    param($Record)
+    if ($null -ne $Record.TargetObject) { return "$($Record.TargetObject)".Trim() }
+    $text = "$($Record.Exception.Message)".Trim()
+    if ($text -ceq 'System.Management.Automation.RemoteException') { return '' }
+    return $text
+}
+
 # The first line gh wrote to stderr, unless it only said there is no pull request - which
 # the caller reports in its own words. Anything else is the real reason, such as origin not
-# being a GitHub host, and hiding it would make the stop lie. A blank stderr line arrives
-# as an error record holding nothing, whose ToString() is the type name rather than the
-# line, so the line itself is read from TargetObject and the blank ones drop out with the
-# empties - as they do in Get-GitSaid, and as they do in the bash twin, which greps them
-# out before taking the first.
+# being a GitHub host, and hiding it would make the stop lie. Blank lines drop out, as they
+# do in Get-GitSaid, and as they do in the bash twin, which greps them out before taking
+# the first.
 function Get-GhError {
     param([object[]]$Lines)
     $first = @($Lines | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } |
-        ForEach-Object { if ($null -ne $_.TargetObject) { "$($_.TargetObject)".Trim() } else { "$_".Trim() } } |
+        ForEach-Object { Get-StderrText $_ } |
         Where-Object { $_ }) | Select-Object -First 1
     if (-not $first) { return '' }
     if ($first -match 'no pull requests found|no open pull requests') { return '' }
@@ -371,13 +380,8 @@ function Get-GhError {
 # against, because they are translated.
 function Get-GitSaid {
     param([object[]]$Lines)
-    # A blank stderr line arrives as an error record holding nothing, whose ToString() is
-    # the type name rather than the line. The line itself is TargetObject, so read that
-    # where it is there, and the blank ones drop out with the empties.
     @($Lines | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } |
-        ForEach-Object {
-            if ($null -ne $_.TargetObject) { "$($_.TargetObject)".Trim() } else { "$_".Trim() }
-        } | Where-Object { $_ } | Select-Object -First 10)
+        ForEach-Object { Get-StderrText $_ } | Where-Object { $_ } | Select-Object -First 10)
 }
 
 # Prefixes what git said for a stop's detail lines, and is empty when git said nothing.
