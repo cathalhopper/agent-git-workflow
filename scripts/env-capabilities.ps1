@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+
 <#
 .SYNOPSIS
     Answers one question: what can this session actually do?
@@ -30,8 +31,9 @@
 
     The bash twin is scripts/env-capabilities.sh and the two must agree.
 
-.PARAMETER Export
-    Emit KEY=value lines instead of the report, for another script to consume.
+    FLAGS
+      -Export
+          Emit KEY=value lines instead of the report, for another script to consume.
 
 .EXAMPLE
     .\scripts\env-capabilities.ps1
@@ -39,11 +41,9 @@
 .LINK
     docs/development/finishing-work.md
 #>
-[CmdletBinding()]
-param(
-    [switch]$Export
-)
 
+# No param block: PowerShell exits 1 on an argument one does not name, and takes -Exp for
+# -Export. The argument is read where the report is printed.
 Set-StrictMode -Version Latest
 
 # True when this is running inside a Claude Code cloud session (the web and mobile clients
@@ -251,5 +251,16 @@ function Write-EnvCapabilitiesExport {
 # Dot-sourced or invoked? $MyInvocation.InvocationName is '.' when dot-sourced. Only the
 # invoked case prints; the dot-sourced case just leaves the variables and functions behind.
 if ($MyInvocation.InvocationName -ne '.') {
-    if ($Export) { Write-EnvCapabilitiesExport } else { Write-EnvCapabilitiesReport }
+    $word = if ($args.Count -gt 0) { "$($args[0])" } else { '' }
+    if ($word -eq '') { Write-EnvCapabilitiesReport }
+    elseif ($word -eq '-Export') { Write-EnvCapabilitiesExport }
+    elseif ($word -in '-h', '-Help', '-?') {
+        Write-Host 'usage: .\scripts\env-capabilities.ps1 [-Export]'
+        Write-Host '       reports what this session can do. Changes nothing.'
+    }
+    else {
+        [Console]::Error.WriteLine("unknown argument: $word")
+        [Console]::Error.WriteLine('usage: .\scripts\env-capabilities.ps1 [-Export]')
+        exit 2
+    }
 }
