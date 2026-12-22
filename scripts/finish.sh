@@ -2361,7 +2361,7 @@ main() {
     if [ -n "$FLAGGED" ]; then
       printf '  %s./scripts/finish.sh --pr --testing "<what you actually ran>" --acknowledge "<path,...>"%s\n' \
         "$BOLD" "$RESET"
-      fine '--acknowledge takes the flagged paths you have looked at and mean to include. Flagged:'
+      fine '--acknowledge names the flagged paths above - only the ones you have looked at:'
       printf '%s\n' "$FLAGGED" | awk '!seen[$0]++' | while IFS= read -r f; do fine "  $f"; done
     else
       printf '  %s./scripts/finish.sh --pr --testing "<what you actually ran>"%s\n' "$BOLD" "$RESET"

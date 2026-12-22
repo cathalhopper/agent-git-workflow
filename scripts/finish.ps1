@@ -2429,7 +2429,7 @@ try {
         Write-Plain 'Next, when you have read the above and you are satisfied:'
         if ($script:Flagged.Count -gt 0) {
             Write-Host '  .\scripts\finish.ps1 -Pr -Testing "<what you actually ran>" -Acknowledge "<path,...>"' -ForegroundColor White
-            Write-Fine '-Acknowledge takes the flagged paths you have looked at and mean to include. Flagged:'
+            Write-Fine '-Acknowledge names the flagged paths above - only the ones you have looked at:'
             foreach ($f in @($script:Flagged | Select-Object -Unique)) { Write-Fine "  $f" }
         }
         else {
