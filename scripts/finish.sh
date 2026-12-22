@@ -1027,7 +1027,7 @@ preflight() {
       'sweep it into a commit, or switch branches over it. Decide what those changes are' \
       'for, then re-run:' \
       '' \
-      "$(git status --porcelain | head -10 | sed 's/^/  /')"
+      "$(git -c core.quotePath=false status --porcelain | head -10 | sed 's/^/  /')"
   fi
 
   git rev-parse --verify -q "refs/remotes/origin/$BASE" >/dev/null 2>&1 || stop \
@@ -1115,10 +1115,18 @@ preflight() {
 HAS_CI=0
 HAS_BUILD=''
 
+# Prints the paths `git diff --name-only` names for the arguments given, one per line. Asked
+# for with -z, because git otherwise puts quotes round a path holding a byte outside ASCII,
+# and "caf\303\251.key" ends in a quote rather than in .key: every pattern misses it.
+diff_paths() {
+  git diff --name-only -z "$@" | tr '\0' '\n'
+}
+
 # Emits one line per added line in the diff, as "path:lineno<TAB>content".
 added_lines() {
-  git diff "origin/$BASE...HEAD" -U0 | awk '
-    /^\+\+\+ / { f = $0; sub(/^\+\+\+ b\//, "", f); next }
+  # git ends the path of a file whose name holds a space with a tab.
+  git -c core.quotePath=false diff "origin/$BASE...HEAD" -U0 | awk '
+    /^\+\+\+ / { f = $0; sub(/^\+\+\+ b\//, "", f); sub(/\t$/, "", f); next }
     /^@@ /     { if (match($0, /\+[0-9]+/)) { ln = substr($0, RSTART + 1, RLENGTH - 1) + 0 } next }
     /^\+/      { print f ":" ln "\t" substr($0, 2); ln++ }
   '
@@ -1216,8 +1224,8 @@ is_editor_path() {
 
 scan_paths() {
   local added changed path attr
-  added=$(git diff --name-only --diff-filter=A "origin/$BASE...HEAD")
-  changed=$(git diff --name-only "origin/$BASE...HEAD")
+  added=$(diff_paths --diff-filter=A "origin/$BASE...HEAD")
+  changed=$(diff_paths "origin/$BASE...HEAD")
 
   while IFS= read -r path; do
     [ -n "$path" ] || continue
@@ -1352,7 +1360,7 @@ scan_branch_state() {
   if [ "$behind" -gt 0 ]; then
     # 0 is a clean merge and 1 is a conflict. Anything else is no answer at all, which is
     # what histories with nothing in common give.
-    out=$(git merge-tree --write-tree --name-only --no-messages HEAD "origin/$BASE" 2>"$ERR_FILE") || rc=$?
+    out=$(git merge-tree --write-tree --name-only --no-messages -z HEAD "origin/$BASE" 2>"$ERR_FILE" | tr '\0' '\n') || rc=$?
     case "$rc" in
       0) finding 'behind the base' "$behind behind origin/$BASE; merge-tree predicts no conflicts" ;;
       1)
@@ -1389,7 +1397,7 @@ finished_checks() {
   echo ''
 
   plain 'Files actually changed:'
-  git diff --stat "origin/$BASE...HEAD" | sed 's/^/    /'
+  git -c core.quotePath=false diff --stat "origin/$BASE...HEAD" | sed 's/^/    /'
   echo ''
 
   # Claim Touches versus reality, both directions. The difference between the two is
@@ -1524,7 +1532,7 @@ update_from_base() {
   # nothing in common, a merge driver and local changes the merge would overwrite all fail
   # with no file conflicted. This list is what tells the two apart.
   local conflicted path attr who abort_rc=0 recovery
-  conflicted=$(git diff --name-only --diff-filter=U || true)
+  conflicted=$(diff_paths --diff-filter=U || true)
 
   if [ -n "$conflicted" ]; then
     echo '' >&2
@@ -1658,7 +1666,7 @@ field() {
 
 build_pr_body() {
   local touches shortstat plus minus notes
-  touches=$(git diff --name-only "origin/$BASE...HEAD" | paste -sd, - | sed 's/,/, /g' || true)
+  touches=$(diff_paths "origin/$BASE...HEAD" | paste -sd, - | sed 's/,/, /g' || true)
   shortstat=$(git diff --shortstat "origin/$BASE...HEAD" || true)
   plus=$(printf '%s' "$shortstat" | grep -oE '[0-9]+ insertion' | grep -oE '[0-9]+' || echo 0)
   minus=$(printf '%s' "$shortstat" | grep -oE '[0-9]+ deletion' | grep -oE '[0-9]+' || echo 0)
@@ -2500,8 +2508,8 @@ do_cleanup() {
 
 report_block() {
   local touches shortstat plus minus count
-  touches=$(git diff --name-only "$SQUASH_SHA~1...$SQUASH_SHA" 2>/dev/null | head -8 | paste -sd, - | sed 's/,/, /g' || true)
-  count=$(git diff --name-only "$SQUASH_SHA~1...$SQUASH_SHA" 2>/dev/null | wc -l | tr -d ' ' || echo 0)
+  touches=$(diff_paths "$SQUASH_SHA~1...$SQUASH_SHA" 2>/dev/null | head -8 | paste -sd, - | sed 's/,/, /g' || true)
+  count=$(diff_paths "$SQUASH_SHA~1...$SQUASH_SHA" 2>/dev/null | wc -l | tr -d ' ' || echo 0)
   [ "${count:-0}" -gt 8 ] && touches="$touches (+$((count - 8)) more)"
   shortstat=$(git diff --shortstat "$SQUASH_SHA~1...$SQUASH_SHA" 2>/dev/null || true)
   plus=$(printf '%s' "$shortstat" | grep -oE '[0-9]+ insertion' | grep -oE '[0-9]+' || echo 0)

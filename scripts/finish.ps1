@@ -1108,7 +1108,7 @@ function Invoke-Preflight {
             'straight to a base branch is the answer')
     }
 
-    $dirty = @(git status --porcelain)
+    $dirty = @(Invoke-PathCommand { git -c core.quotePath=false status --porcelain })
     if ($dirty.Count -gt 0) {
         Stop-Now 'the working tree is not clean' @(
             'uncommitted work exists in exactly one place, so this script will not stash it,',
@@ -1194,14 +1194,35 @@ function Invoke-Preflight {
 $script:HasCi       = $false
 $script:HasBuild    = @()
 
+# Runs a git command that prints paths, and returns its output as strings. git writes a
+# path as UTF-8, and Windows PowerShell 5.1 reads a native command in the console's code
+# page, where the path that comes back is not the one on disk or the one -Acknowledge gives.
+function Invoke-PathCommand {
+    param([Parameter(Mandatory)][scriptblock]$Command)
+    $was = $null
+    try { $was = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { $was = $null }
+    try { Invoke-Quiet $Command }
+    finally { if ($null -ne $was) { [Console]::OutputEncoding = $was } }
+}
+
+# The paths `git diff --name-only` names for the arguments given. Asked for with -z, because
+# git otherwise puts quotes round a path holding a byte outside ASCII, and
+# "caf\303\251.key" ends in a quote rather than in .key: every pattern misses it.
+function Get-DiffPaths {
+    param([string[]]$Arguments)
+    $raw = @(Invoke-PathCommand { git diff --name-only -z @Arguments }) -join "`n"
+    return @($raw -split "[`0`n]" | Where-Object { $_ })
+}
+
 # Returns one object per added line in the diff: Path, Line, Content.
 function Get-AddedLines {
     $file = ''
     $ln   = 0
     $out  = New-Object System.Collections.ArrayList
-    foreach ($raw in @(git diff "origin/$($script:BaseName)...HEAD" -U0)) {
+    foreach ($raw in @(Invoke-PathCommand { git -c core.quotePath=false diff "origin/$($script:BaseName)...HEAD" -U0 })) {
         if ($raw -like '+++ *') {
-            $file = $raw -replace '^\+\+\+ b/', ''
+            # git ends the path of a file whose name holds a space with a tab.
+            $file = $raw -creplace '^\+\+\+ b/', '' -replace '\t$', ''
             continue
         }
         if ($raw -like '@@ *') {
@@ -1255,8 +1276,8 @@ function Test-EditorPath {
 }
 
 function Invoke-PathScan {
-    $added   = @(git diff --name-only --diff-filter=A "origin/$($script:BaseName)...HEAD")
-    $changed = @(git diff --name-only "origin/$($script:BaseName)...HEAD")
+    $added   = @(Get-DiffPaths '--diff-filter=A', "origin/$($script:BaseName)...HEAD")
+    $changed = @(Get-DiffPaths "origin/$($script:BaseName)...HEAD")
 
     foreach ($path in $changed) {
         if (-not $path) { continue }
@@ -1387,14 +1408,14 @@ function Invoke-BranchStateScan {
     if ($behind -gt 0) {
         # 0 is a clean merge and 1 is a conflict. Anything else is no answer at all, which is
         # what histories with nothing in common give.
-        $out = @(Invoke-Quiet { git merge-tree --write-tree --name-only --no-messages HEAD $baseRef 2>&1 })
+        $out = @(Invoke-PathCommand { git merge-tree --write-tree --name-only --no-messages -z HEAD $baseRef 2>&1 })
         $rc = $LASTEXITCODE
         if ($rc -eq 0) {
             Add-Finding 'behind the base' "$behind behind $baseRef; merge-tree predicts no conflicts"
         }
         elseif ($rc -eq 1) {
             # The first line is the tree. Every line after it is a conflicted path.
-            $files = @(Get-GhOutput $out | Select-Object -Skip 1 | Where-Object { $_ }) -join ', '
+            $files = @((@(Get-GhOutput $out) -join "`n") -split "[`0`n]" | Select-Object -Skip 1 | Where-Object { $_ }) -join ', '
             if (-not $files) { $files = '(git names no file)' }
             Add-Finding 'behind the base' "$behind behind $baseRef; merge-tree predicts conflicts in: $files"
         }
@@ -1426,7 +1447,7 @@ function Invoke-FinishedChecks {
     Write-Host ''
 
     Write-Plain 'Files actually changed:'
-    foreach ($line in @(git diff --stat "origin/$($script:BaseName)...HEAD")) { Write-Host ("    {0}" -f $line) }
+    foreach ($line in @(Invoke-PathCommand { git -c core.quotePath=false diff --stat "origin/$($script:BaseName)...HEAD" })) { Write-Host ("    {0}" -f $line) }
     Write-Host ''
 
     # Claim Touches versus reality. The difference between the two is often the most
@@ -1540,7 +1561,7 @@ function Update-FromBase {
     # exit code alone does not say a merge conflicted: a hook that refuses it, histories with
     # nothing in common, a merge driver and local changes the merge would overwrite all fail
     # with no file conflicted. This list is what tells the two apart.
-    $conflicted = @(git diff --name-only --diff-filter=U | Where-Object { $_ })
+    $conflicted = @(Get-DiffPaths '--diff-filter=U')
 
     if ($conflicted.Count -gt 0) {
         Write-Err ''
@@ -1643,7 +1664,7 @@ function Build-PrTitle {
 }
 
 function Build-PrBody {
-    $touches   = (@(git diff --name-only "origin/$($script:BaseName)...HEAD")) -join ', '
+    $touches   = (@(Get-DiffPaths "origin/$($script:BaseName)...HEAD")) -join ', '
     $shortstat = (git diff --shortstat "origin/$($script:BaseName)...HEAD") | Select-Object -First 1
 
     $plus = 0; $minus = 0
@@ -2579,7 +2600,7 @@ function Invoke-Cleanup {
 
 function Write-ReportBlock {
     $range  = "$($script:SquashSha)~1...$($script:SquashSha)"
-    $files  = @(git diff --name-only $range)
+    $files  = @(Get-DiffPaths $range)
     $shown  = ($files | Select-Object -First 8) -join ', '
     if ($files.Count -gt 8) { $shown = "$shown (+$($files.Count - 8) more)" }
 
