@@ -22,7 +22,7 @@ Sections 1 to 7 are the steps the script runs. Three commands, in order, and you
 ./scripts/finish.sh --merge
 ```
 
-Add `-DryRun` / `--dry-run` to any stage to print the commands without running them; every line it prints says what a real run does, and none of it reports an action as taken. `-Cleanup` / `--cleanup` is the recovery path if a merge landed but cleanup did not: it confirms the squashed commit is on the base, then deletes the remote branch, the worktree and the local branch. A file the bare run flagged that the branch means to include is acknowledged on the `--pr` run with `--acknowledge <path,...>` (`-Acknowledge` in PowerShell); it accepts only paths that run flagged, and writes what you acknowledged into the pull-request body where a reviewer sees it. A project stop that needs a human assertion is answered with `--declare <name,...>` (`-Declare`), per §2 check 5.
+Add `-DryRun` / `--dry-run` to any stage to print the commands without running them; every line it prints says what a real run does, and none of it reports an action as taken. `-Cleanup` / `--cleanup` is the recovery path if a merge landed but cleanup did not: it confirms the branch is yours and its content is on the base, per §6, then deletes the remote branch, the worktree and the local branch. `--branch <name>` (`-Branch`) names the branch when you are not on it. `--sha <commit>` (`-Sha`) is optional: the script checks that commit is on the base and reports it, and never takes it as proof that the branch landed. A file the bare run flagged that the branch means to include is acknowledged on the `--pr` run with `--acknowledge <path,...>` (`-Acknowledge` in PowerShell); it accepts only paths that run flagged, and writes what you acknowledged into the pull-request body where a reviewer sees it. A project stop that needs a human assertion is answered with `--declare <name,...>` (`-Declare`), per §2 check 5.
 
 **Every stop names the section of this document that explains it**, and says whether this run already changed anything — `Nothing was changed`, or the commands under `Already done in this run`, which are not undone. A stop, a `Not yet:` and a usage error go to stderr, and the report to stdout. The exit code is 0 where the stage completed, 1 for a stop, 2 for a usage error and 3 for not yet.
 
@@ -34,7 +34,7 @@ Add `-DryRun` / `--dry-run` to any stage to print the commands without running t
 
 Two places where the script differs from the literal commands below:
 
-- It does not pass `--delete-branch` to `gh pr merge`. That flag deletes the *local* branch before the squashed commit is confirmed on the base, which §9 forbids. The script deletes the remote branch with `git push origin --delete` after confirming.
+- It does not pass `--delete-branch` to `gh pr merge`. That flag deletes the *local* branch before the work is confirmed on the base, which §9 forbids. The script deletes the remote branch with `git push origin --delete` after confirming.
 - It resolves the base branch from `scripts/workflow.conf` rather than assuming `main`. Where it cannot tell which base a branch belongs to, it refuses and asks.
 
 **After any change to `scripts/finish.*`, rehearse it on a throwaway branch from the primary checkout and from a worktree.** Only the second exercises the worktree removal path.
@@ -42,6 +42,8 @@ Two places where the script differs from the literal commands below:
 ---
 
 ## 1. Before you open anything
+
+`scripts/finish.*` needs git 2.38 or newer and stops on anything older, at every stage: [`setting-up.md`](setting-up.md) §3.1.
 
 Five preconditions. If any fails, stop and resolve it before going further.
 
@@ -240,7 +242,18 @@ git branch -D feat/api-rate-limiting
 
 Confirm your squashed commit is on `main` before deleting anything. `git branch -d` refuses after a squash merge because the squashed commit has a new SHA; once the log shows it, `-D` is correct.
 
-`--delete-branch` in §5 removed the remote branch, and that is the step that retires your claim. `scripts/finish.*` deletes it on `--merge` and on `--cleanup`, after confirming the squashed commit. A merged branch left on the remote reads as an active claim to the next person running [`starting-new-work.md`](starting-new-work.md) §2.
+`--delete-branch` in §5 removed the remote branch, and that is the step that retires your claim. A merged branch left on the remote reads as an active claim to the next person running [`starting-new-work.md`](starting-new-work.md) §2.
+
+### What `scripts/finish.*` proves before it deletes
+
+`--merge` and `--cleanup` both delete the branch, and both prove all of this first. Any one that fails is a stop, before the primary checkout is switched, a worktree is removed or a branch is deleted.
+
+1. **The branch is yours**, by the claim check in §1, read on the local tip and on `origin`'s. A branch from before the workflow is judged by the author of its first commit off the base, and needs no `--scope` here. A branch the base already contains has no claim commit to read, so it stops.
+2. **`origin` answers.** A remote branch whose state cannot be read is not treated as gone.
+3. **The content of the local tip is on `origin/main`**: merging it there changes nothing, and none of its commits takes back work `origin/main` holds.
+4. **The same of the remote tip**, where `origin` has the branch.
+
+It compares content because a squash gives the work a new SHA, and it ignores the repository's merge drivers, so a driver that keeps one side cannot pass for work that landed. It reads each tip again immediately before deleting it. `git push --delete` carries no expected commit, so a push that arrives during the delete itself is not caught.
 
 ### If you were working in a git worktree
 
@@ -302,13 +315,14 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 
 | It says | Cause | What to do |
 |---|---|---|
+| `git <version> is too old: this script needs 2.38 or newer`, or `git's version could not be read` | The first `git` on `PATH` is older than 2.38, or answers `git --version` with no version | Upgrade it: [`setting-up.md`](setting-up.md) §3.1 |
 | `git will not read a repository here` | `git rev-parse --git-dir` failed, and git's own line above the stop says which reason: no repository at this path, or a checkout git refuses — `detected dubious ownership`, which a container, a sandbox and a network or cloud-synced path all produce | Act on what git said. Where it names dubious ownership, run the `git config --global --add safe.directory <path>` line git prints with it |
 | `git fetch could not reach origin` | The fetch failed, and `origin` does not answer `git ls-remote` either | Fix the connection and re-run. Every check reads remote-tracking refs, and one against a stale remote answers with an authority it has not earned |
 | `warning  git fetch could not update <remote>` (a warning, not a stop) | Another remote in this checkout does not fetch — a fork keeps its `upstream` here. The run reads `origin` alone and goes on | Fix that remote's URL, or remove it with `git remote remove <name>` |
 | `git fetch --prune origin failed` | The fetch failed while `origin` answers a read, so the connection is not the cause | Act on what git said above the stop, then re-run |
 | `workflow.conf: SCAFFOLDING_PATTERN …` (exit 2) | The pattern is not valid, or holds a form the bash and PowerShell scripts read differently | Rewrite it with what the comment above the key in `scripts/workflow.conf` allows |
 | `the working tree is not clean` | Uncommitted changes exist in exactly one place | Decide what they are for and commit or remove them yourself. The script never stashes them |
-| `you did not create this branch` | The claim commit's author is not your git identity | Tell the owner it looks ready, and wait. If the base the stop names is wrong, re-run with `--base <branch>` instead |
+| `you did not create this branch` | The claim commit's author is not your git identity. Every stage checks it, `--cleanup` included | Tell the owner it looks ready, and wait. If the base the stop names is wrong, re-run with `--base <branch>` instead |
 | `origin/<base> does not exist` | The resolved base is not on the remote, usually because `origin/HEAD` is unset and the base is not `main` | Set `DEFAULT_BASE` in `scripts/workflow.conf` |
 | `cannot tell which base branch this branch targets` | Two candidate bases are equally distant from `HEAD`, and the script does not guess | Say which: `--base <branch>` (`-Base` in PowerShell). See [`starting-new-work.md`](starting-new-work.md) §4.3 |
 | `some changed files need a decision` | A path from the §2 check 5 table was flagged | Look at each one. Add the ones that belong to the same `--pr` run with `--acknowledge "<path,...>"`. The stop lists the paths and does not write that command for you |
@@ -327,15 +341,24 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 | `gh pr create failed` | `gh` refused after the branch was pushed | Read gh's message above the stop. The branch is pushed, as `Already done in this run` lists; fix the cause and re-run `--pr` |
 | `opened the pull request but could not read it back` | `gh pr create` succeeded, as `Already done in this run` lists, and the `gh pr view` after it failed or answered nothing | Do not open another. Read the pull request once `gh` answers, then continue from §5 |
 | `there is no pull request for this branch` | `--merge` ran before `--pr` opened one | Run `--pr` first |
-| `gh could not read the pull request for this branch` | `gh` failed for a reason it names, such as `origin` not being a GitHub host | Act on what gh said. Where no GitHub route exists, land the branch through the remote's own review and run `--cleanup --sha <commit>` |
+| `gh could not read the pull request for this branch` | `gh` failed for a reason it names, such as `origin` not being a GitHub host | Act on what gh said. Where no GitHub route exists, land the branch through the remote's own review and run `--cleanup` |
 | `the title of pull request #<n> cannot be used as the squash subject` | The title on GitHub is empty or holds a double quote, which PowerShell 5.1 cannot pass to `gh` intact | Change the title with `gh pr edit <n> --title "<type>: <outcome>"`, then re-run `--merge` |
 | `gh could not read your GitHub login` | `gh api user` returns no login: a token without the `read:user` scope, a lapsed SSO authorisation, or an error from GitHub. The author check compares that login against the pull request's author, and the script never guesses it | Act on what gh said, then `gh auth status`. Authenticate again where that is the cause: [`setting-up.md`](setting-up.md) §3.3 |
 | `this stage needs a route to GitHub, and there is none` | No usable `gh`: `origin` is not on a GitHub host `gh` is logged in to, or this is a cloud session without one | Follow the route the stop prints |
 | `this branch was cut from origin/<a>, but resolves to origin/<b>` | The branch carries commits of one long-lived branch that its resolved base lacks: a hotfix cut from `develop`, or a feature cut from `main` | If it belongs on `<a>`, re-run with `--base <a>`. If it belongs on `<b>`, it was cut from the wrong branch: report it and wait |
 | `note  ALT_BASES lists <branch>, which origin/<default> contains` (a note, not a stop) | `ALT_BASES` names a branch the default merges from, so no branch can be told apart by it | Move it to `BASE_BY_PREFIX` in `scripts/workflow.conf` |
-| `no commit in this repository is named <sha>` | The commit the cleanup confirms against resolves to nothing: a truncated or mistyped `--sha` (`-Sha` in PowerShell), or a commit this repository has never held | Read the SHA off `git log --oneline origin/<base>` and re-run. Nothing is deleted until the log confirms the work landed |
-| `gh could not read the merge commit for pull request #<n>` (after the merge) | The squash merge went through, and the `gh pr view` that reads the merge commit back failed for the reason it names above the stop | Act on what gh said, then read the squashed commit off `git log --oneline origin/<base>` and finish with `--cleanup --branch <branch> --sha <commit>` (`-Cleanup -Branch -Sha` in PowerShell). The merge is done, as `Already done in this run` lists |
-| `the pull request merged but GitHub did not report a merge commit` (after the merge) | The squash merge went through, and `gh` answered with no merge commit in it | Read the squashed commit off `git log --oneline origin/<base>` and finish it with `--cleanup --branch <branch> --sha <commit>`. Nothing is deleted until the log confirms the work landed |
+| `no commit in this repository is named <sha>` | The squashed commit resolves to nothing: a truncated or mistyped `--sha` (`-Sha` in PowerShell), or a commit this repository has never held | Read the SHA off `git log --oneline origin/<base>` and re-run, or leave `--sha` out: cleanup does not need it |
+| `the squashed commit is not on origin/<base>` | The commit `--sha` or the pull request names exists and the base does not contain it: the work landed on another base, or not at all | If the work targets another base, re-run with `--base <branch>`. Otherwise report it and wait |
+| `<branch> holds work that is not proven to be on origin/<base>` | Cleanup read commits, listed in the stop, whose content the base does not hold: committed or pushed after the merge, or never merged. The base editing the same lines after the work landed reads the same way | Land new work through its own pull request. Where every listed commit did land, have someone read `git diff origin/<base>...<branch>`, and delete the branch by hand once they have |
+| `<branch> holds a claim and no work` | No commit on the branch changes a file, so there is nothing whose landing can be shown | If the claim is abandoned, delete the branch by hand |
+| `cannot tell who created this branch` | The base already contains the branch's tip, so no claim commit is left off the base to read the owner from | If the base the stop names is wrong, re-run with `--base <branch>`. If the branch is yours, `git branch -d <branch>` deletes it |
+| `there is no branch called <branch>, here or on origin` | Cleanup already finished, or the name is mistyped | Check the name with `git branch --all` |
+| `<branch> is a base branch` | `--cleanup` was given a branch work lands on | Name the feature branch with `--branch <name>`. The script never deletes a base branch |
+| `origin could not be read to say whether it still has <branch>` | `git ls-remote` failed, so the remote branch may hold commits this checkout has not seen | Fix the connection and re-run |
+| `origin/<branch> holds a commit this checkout does not have` | The branch was pushed to after the fetch, or this clone's fetch configuration leaves it out | `git fetch origin <branch>`, then re-run `--cleanup` |
+| `the local branch <branch> moved while this was running`, or `the remote branch` | A commit arrived between the proof and the delete, and that branch was not deleted | Re-run `--cleanup`, which reads the new commits |
+| `gh could not read the merge commit for pull request #<n>` (after the merge) | The squash merge went through, and the `gh pr view` that reads the merge commit back failed for the reason it names above the stop | Act on what gh said, then confirm the squashed commit is on `git log --oneline origin/<base>` and finish with `--cleanup --branch <branch>` (`-Cleanup -Branch` in PowerShell). The merge is done, as `Already done in this run` lists |
+| `the pull request merged but GitHub did not report a merge commit` (after the merge) | The squash merge went through, and `gh` answered with no merge commit in it | Confirm the squashed commit is on `git log --oneline origin/<base>` and finish with `--cleanup --branch <branch>` |
 | `<base> could not be fast-forwarded, and it has not drifted` (after the merge) | Local `<base>` is still on `origin/<base>`'s history, so the fast-forward failed on the working tree, for the reason in git's message above the note — a file it cannot write, held open by a process or read-only | Close whatever holds that file, or clear its read-only flag, then `git merge --ff-only origin/<base>` from the primary checkout |
 | `worktree not removed - it is locked` (after the merge) | Another tool owns that worktree's lifecycle, such as an agent session | Leave it through that tool. Otherwise `git worktree unlock <path>` from the primary checkout first. The script does not unlock it for you |
 | `worktree could not be removed` (after the merge) | The worktree holds modified or untracked files, and git will not delete them | Look at what is in it. Commit or remove it, then `git worktree remove <path>` from the primary checkout |

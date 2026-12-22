@@ -188,7 +188,7 @@ never merge a pull request you did not open.
 
 Once it is merged, retire the branch with:
 
-  ./scripts/finish.sh --cleanup --sha <the squashed commit>
+  ./scripts/finish.sh --cleanup --branch <branch>
 
 If this session is refused the delete, that run says so, and says whether origin
 still lists the branch.'
@@ -209,7 +209,7 @@ docs/development/setting-up.md section 3.3 and log in to that host:
 Otherwise land the branch through whatever review this remote's host provides,
 never by pushing to the base branch, then retire it with:
 
-  ./scripts/finish.sh --cleanup --sha <the squashed commit>"
+  ./scripts/finish.sh --cleanup --branch <branch>"
     ;;
   *)
     CAP_GITHUB_ROUTE='none'

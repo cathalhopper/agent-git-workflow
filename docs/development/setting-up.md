@@ -12,7 +12,7 @@ Two tiers. Install the first today; install the second when you pick up work tha
 
 | Tier | What | Who needs it | When |
 |---|---|---|---|
-| **1** | git, a git identity, `gh`, a clone | Everyone, without exception | Now — [`starting-new-work.md`](starting-new-work.md) §2 and [`finishing-work.md`](finishing-work.md) §4 to §6 are commands that need these four things |
+| **1** | git 2.38 or newer, a git identity, `gh`, a clone | Everyone, without exception | Now — [`starting-new-work.md`](starting-new-work.md) §2 and [`finishing-work.md`](finishing-work.md) §4 to §6 are commands that need these four things |
 | **2** | Whatever this project builds with — §4 | Anyone building or running code | When you claim your first branch that changes code |
 
 ---
@@ -32,6 +32,8 @@ On macOS or Linux:
 ```
 
 The script installs tier 1 only. It detects what you already have, installs only what is missing, and prints a table of where you stand; a second run installs nothing and reports.
+
+Where the git it finds is older than 2.38 it says so and leaves the upgrade to you (§3.1).
 
 Two steps it prints and stops at, for you to finish by hand: `gh auth login` (§3.3), which needs a browser, and your git identity (§3.2), which a script must not guess.
 
@@ -56,6 +58,18 @@ Restart your shell after every install in this document, so the new `PATH` is pi
 
 ```bash
 git --version
+```
+
+**It must report 2.38 or newer.** `scripts/finish.*` stops on anything older. To upgrade:
+
+```powershell
+winget upgrade --id Git.Git
+```
+
+```bash
+brew install git                                  # macOS: replaces the git Apple ships on PATH
+sudo add-apt-repository ppa:git-core/ppa          # Ubuntu, where apt has an older one
+sudo apt update && sudo apt install git
 ```
 
 ### 3.2 Your git identity
@@ -120,7 +134,7 @@ Either works. The first uses the credentials you just configured.
 
 Run all four. Every one should answer without error.
 
-- [ ] **git is installed.** `git --version`
+- [ ] **git is installed.** `git --version` reports 2.38 or newer.
 - [ ] **Your identity is set.** `git config --global --get user.email` returns your address.
 - [ ] **`gh` is authenticated.** `gh auth status` reports a logged-in account.
 - [ ] **The remote is reachable.** `git fetch --prune origin` from inside the clone succeeds.
@@ -144,6 +158,7 @@ Nothing in tier 2 is required to claim or land work.
 | "not recognised" / "command not found", right after installing | Your shell captured `PATH` before the install | Close the terminal and open a new one. Try this before anything else |
 | `setup.ps1 cannot be loaded because running scripts is disabled` | PowerShell's execution policy | `powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1` — this affects that one run only |
 | `permission denied: ./scripts/setup.sh` | The executable bit did not survive | `bash scripts/setup.sh` works regardless |
+| `git <version> is too old: this script needs 2.38 or newer` | `scripts/finish.*` found an older git first on `PATH` | Upgrade it per §3.1. Where a newer one is installed, put it first on `PATH` |
 | `winget` itself is not recognised | Older Windows build, or App Installer is missing | Install "App Installer" from the Microsoft Store |
 | `gh auth status` says you are not logged in | `gh` installed, never authenticated | §3.3. Installing and authenticating are two steps |
 | `git push` asks for a password every time | The credential helper is not configured | Re-run `gh auth login` and answer **Yes** to "Authenticate Git with your GitHub credentials?" |
