@@ -876,7 +876,6 @@ $script:CapGh                = 0
 $script:EnvTier              = 'workstation-incomplete'
 $script:EnvLabel             = 'workstation without a usable gh'
 $script:EnvRoute             = ''
-$script:CapRemoteBranchDel   = 1
 
 function Import-Capabilities {
     if ($script:CapsLoaded) { return }
@@ -888,7 +887,6 @@ function Import-Capabilities {
         $script:EnvTier            = $EnvTier
         $script:EnvLabel           = $EnvLabel
         $script:EnvRoute           = $EnvRoute
-        $script:CapRemoteBranchDel = $CapRemoteBranchDelete
     }
     else {
         # The probe improves the message; it is never a precondition for the script. A
@@ -912,9 +910,8 @@ gh is not installed, or is installed but not authenticated.
     $script:CapsLoaded = $true
 }
 
-# The gh gate. This was two unconditional stops, which is why a cloud session got told to
-# install a tool it cannot install and then had to discover the rest of the wall by
-# hitting it. The stop now depends on what this session can do and on which stage needs it.
+# The gh gate. Whether it stops depends on what this session can do and on which stage
+# needs it: a session with no use for an install instruction is not given one.
 #
 # This grants nothing. -Pr stops short of opening the pull request, and -Merge cannot
 # proceed without a route to GitHub; both name the route that exists here.
@@ -1584,8 +1581,8 @@ function New-PullRequest {
         }
         elseif ($script:EnvTier -eq 'cloud-agent') {
             Write-Plain 'The branch is pushed and the body above is what the pull request needs. gh'
-            Write-Plain ("cannot run in a {0}, so open it with your agent's GitHub tool instead" -f $script:EnvLabel)
-            Write-Plain '(in Claude Code, mcp__github__create_pull_request):'
+            Write-Plain ("is not usable in this {0}, so open it with the GitHub tools your agent" -f $script:EnvLabel)
+            Write-Plain 'has, with these values:'
         }
         else {
             Write-Plain 'The branch is pushed and the body above is what the pull request needs. gh'
@@ -1599,8 +1596,8 @@ function New-PullRequest {
         if ($Draft) { Write-Plain '    draft  true' }
         Write-Host ''
         if ($script:EnvTier -eq 'cloud-agent') {
-            Write-Plain 'Then merge it with -Merge from a workstation, or with the same tools from here'
-            Write-Plain '(in Claude Code, mcp__github__merge_pull_request with merge_method "squash") -'
+            Write-Plain 'Then merge it with -Merge from a workstation, or from here with the same tools'
+            Write-Plain 'and the squash method -'
         }
         else {
             Write-Plain 'Then merge it with -Merge once gh works here, or squash-merge it by hand and'
@@ -2085,8 +2082,7 @@ function Remove-LocalBranch {
 #
 # Origin is read before anything is said about it, and read again after a delete that
 # failed, so that every note below is what origin answers rather than what this run
-# expected. The capability gate is second for the same reason: it says what this session
-# can do, and a branch GitHub has already retired needs nothing done to it.
+# expected: whether this session may delete a branch is learned by asking, not assumed.
 function Remove-RemoteBranch {
     param([string]$BranchRef)
     $state = Get-RemoteBranchState $BranchRef
@@ -2094,19 +2090,6 @@ function Remove-RemoteBranch {
     if ($state -eq 'gone') {
         Write-Fine 'remote branch already gone'
         $script:CleanupNotes += 'remote branch already gone'
-        return
-    }
-
-    if ($script:CapRemoteBranchDel -eq 0) {
-        if ($state -eq 'unknown') {
-            Write-Fine 'remote branch not deleted - this session cannot delete it (see env-capabilities),'
-            Write-Fine 'and origin could not be read to say whether it is still there. Read it yourself:'
-            Write-Fine "  git ls-remote --heads origin $BranchRef"
-            $script:CleanupNotes += 'remote branch not deleted (no route to delete it here, origin unreadable)'
-            return
-        }
-        Write-Fine 'remote branch left - this session cannot delete it (see env-capabilities)'
-        $script:CleanupNotes += 'remote branch left (no route to delete it here)'
         return
     }
 

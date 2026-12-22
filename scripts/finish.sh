@@ -384,19 +384,16 @@ load_capabilities() {
   install     see docs/development/setting-up.md section 3.3
   then        gh auth login'
     CAP_GH=0
-    CAP_GITHUB_ROUTE='none'
-    CAP_REMOTE_BRANCH_DEL=1
     if have gh && gh auth status >/dev/null 2>&1; then
       ENV_TIER='workstation'; ENV_LABEL='workstation with an authenticated gh'
-      ENV_ROUTE=''; CAP_GH=1; CAP_GITHUB_ROUTE='gh'
+      ENV_ROUTE=''; CAP_GH=1
     fi
   fi
   CAPS_LOADED=1
 }
 
-# The gh gate. This was two unconditional stops, which is why a cloud session got told to
-# install a tool it cannot install and then had to discover the rest of the wall by hitting
-# it. The stop now depends on what this session can do and on which stage needs it.
+# The gh gate. Whether it stops depends on what this session can do and on which stage
+# needs it: a session with no use for an install instruction is not given one.
 #
 # The bare run is read-only and wants gh for one line of display, so it proceeds everywhere
 # and says what it could not show - a session that cannot open a pull request can still get
@@ -1609,8 +1606,8 @@ EOF
       plain '--dry-run first. What that would print is:'
     elif [ "$ENV_TIER" = 'cloud-agent' ]; then
       plain 'The branch is pushed and the body above is what the pull request needs. gh'
-      plain "cannot run in a $ENV_LABEL, so open it with your agent's GitHub tool instead"
-      plain '(in Claude Code, mcp__github__create_pull_request):'
+      plain "is not usable in this $ENV_LABEL, so open it with the GitHub tools your agent"
+      plain 'has, with these values:'
     else
       plain 'The branch is pushed and the body above is what the pull request needs. gh'
       plain 'cannot open it from here, so open it by hand with these values:'
@@ -1623,8 +1620,8 @@ EOF
     [ "$DRAFT" -eq 1 ] && plain '    draft  true'
     echo ''
     if [ "$ENV_TIER" = 'cloud-agent' ]; then
-      plain 'Then merge it with --merge from a workstation, or with the same tools from here'
-      plain '(in Claude Code, mcp__github__merge_pull_request with merge_method "squash") -'
+      plain 'Then merge it with --merge from a workstation, or from here with the same tools'
+      plain 'and the squash method -'
     else
       plain 'Then merge it with --merge once gh works here, or squash-merge it by hand and'
       plain 'retire the branch with --cleanup --sha <the squashed commit> -'
@@ -2057,8 +2054,7 @@ delete_local_branch() {
 #
 # Origin is read before anything is said about it, and read again after a delete that
 # failed, so that every note below is what origin answers rather than what this run
-# expected. The capability gate is second for the same reason: it says what this session
-# can do, and a branch GitHub has already retired needs nothing done to it.
+# expected: whether this session may delete a branch is learned by asking, not assumed.
 delete_remote_branch() {
   local branch="$1" state
   state=$(remote_branch_state "$branch")
@@ -2066,19 +2062,6 @@ delete_remote_branch() {
   if [ "$state" = 'gone' ]; then
     fine 'remote branch already gone'
     add_cleanup 'remote branch already gone'
-    return 0
-  fi
-
-  if [ "$CAP_REMOTE_BRANCH_DEL" -eq 0 ]; then
-    if [ "$state" = 'unknown' ]; then
-      fine 'remote branch not deleted - this session cannot delete it (see env-capabilities),'
-      fine 'and origin could not be read to say whether it is still there. Read it yourself:'
-      fine "  git ls-remote --heads origin $branch"
-      add_cleanup 'remote branch not deleted (no route to delete it here, origin unreadable)'
-      return 0
-    fi
-    fine 'remote branch left - this session cannot delete it (see env-capabilities)'
-    add_cleanup 'remote branch left (no route to delete it here)'
     return 0
   fi
 

@@ -6,9 +6,9 @@
 .DESCRIPTION
     The repository's scripts were written for a workstation - a shell, a clone, and an
     authenticated gh. A coding agent running in a Claude Code cloud session has the first
-    two and cannot have the third, and the failure mode is expensive: the agent reads
-    "gh is not installed - see setting-up.md section 3.3", tries to follow an install
-    instruction it cannot follow, then discovers the rest of the wall one 403 at a time.
+    two and often not the third, and the failure mode is expensive: the agent reads
+    "gh is not installed - see setting-up.md section 3.3" and tries to follow an install
+    instruction that does not apply there, when it has GitHub tools of its own.
 
     This file is the thing that knows better. Dot-source it and read $EnvTier, or run it
     for the human-readable version.
@@ -126,86 +126,75 @@ if (Test-SshUrl $EnvOriginUrl) { $EnvOriginHost = Get-SshHostname $EnvOriginHost
 # for this branch" there would name the wrong cause. Outside a repository there is no
 # origin to ask about, and gh working is the whole answer.
 $CapGh = 0
-$EnvOriginNotGithub = 0
 if (Get-Command gh -ErrorAction SilentlyContinue) {
     if (-not $EnvOriginUrl) {
         & { $ErrorActionPreference = 'Continue'; gh auth status *> $null }
         if ($LASTEXITCODE -eq 0) { $CapGh = 1 }
     }
-    else {
-        if ($EnvOriginHost) {
-            & { $ErrorActionPreference = 'Continue'; gh auth status --hostname $EnvOriginHost *> $null }
-            if ($LASTEXITCODE -eq 0) { $CapGh = 1 }
-        }
-        if ($CapGh -eq 0) {
-            & { $ErrorActionPreference = 'Continue'; gh auth status *> $null }
-            if ($LASTEXITCODE -eq 0) { $EnvOriginNotGithub = 1 }
-        }
+    elseif ($EnvOriginHost) {
+        & { $ErrorActionPreference = 'Continue'; gh auth status --hostname $EnvOriginHost *> $null }
+        if ($LASTEXITCODE -eq 0) { $CapGh = 1 }
     }
 }
 
-if ($CapGh -eq 1)                   { $EnvTier = 'workstation' }
-elseif (Test-CloudSession)           { $EnvTier = 'cloud-agent' }
-elseif ($EnvOriginNotGithub -eq 1)   { $EnvTier = 'no-github-remote' }
-else                                 { $EnvTier = 'workstation-incomplete' }
+# True when origin, read from its URL alone, is not on GitHub: a local path, or a host that
+# is neither github.com nor a GitHub Enterprise Cloud one. A GitHub Enterprise Server host
+# reads the same until gh is logged in to it, and the route names that login. A loopback
+# host in a cloud session is a relay to a host the URL does not name, so it says nothing.
+function Test-OriginNotGithub {
+    if (-not $EnvOriginUrl) { return $false }
+    if ($EnvOriginHost -eq 'github.com' -or $EnvOriginHost -like '*.ghe.com') { return $false }
+    if ($EnvOriginHost -eq 'localhost' -or $EnvOriginHost -like '127.*') { return (-not (Test-CloudSession)) }
+    return $true
+}
 
-# CapRemoteBranchDelete is 0 in a cloud session as a matter of fact, not of policy. The
-# egress proxy answers `git push origin --delete` with HTTP 403, the GitHub REST API is not
-# reachable at all, and the GitHub MCP server exposes no delete-branch tool and no
-# delete_branch option on its merge tool. There is no route, so the honest thing is to say
-# so once, up front, rather than let a caller find it out by failing.
-#
-# With "Automatically delete head branches" enabled on the repository this costs nothing:
-# GitHub retires the branch itself on merge, which is the step that retires the claim that
-# docs/development/starting-new-work.md section 2 reads.
+# Origin is settled before the session is: a cloud session has no more of a route to a pull
+# request on a remote that is not GitHub than a workstation does.
+if ($CapGh -eq 1)                { $EnvTier = 'workstation' }
+elseif (Test-OriginNotGithub)    { $EnvTier = 'no-github-remote' }
+elseif (Test-CloudSession)       { $EnvTier = 'cloud-agent' }
+else                             { $EnvTier = 'workstation-incomplete' }
+
+# What the tier means for the operations these scripts perform. $CapGithubRoute is how pull
+# requests get opened and merged: gh | agent-tools | none.
 switch ($EnvTier) {
     'workstation' {
         $CapGithubRoute = 'gh'
-        $CapRemoteBranchDelete = 1
         $EnvLabel = 'workstation with an authenticated gh'
         $EnvRoute = ''
     }
     'cloud-agent' {
-        $CapGithubRoute = 'mcp'
-        $CapRemoteBranchDelete = 0
+        $CapGithubRoute = 'agent-tools'
         $EnvLabel = 'Claude Code cloud session'
         $EnvRoute = @'
-gh cannot work in a Claude Code cloud session, and installing it would not help:
-the GitHub REST API is blocked by the egress proxy for this session, so an
-authenticated gh is not reachable from here either.
-
-Everything this script does with git still works. What needs a different tool is
-the pull request itself. In this session, use the GitHub tools your agent has. In
-Claude Code those are the GitHub MCP tools:
-
-  open      mcp__github__create_pull_request
-  inspect   mcp__github__pull_request_read
-  merge     mcp__github__merge_pull_request   (merge_method: "squash")
+gh is not usable against origin in this session. Everything this script does with
+git still works. What needs a different tool is the pull request itself: open,
+inspect and merge it with the GitHub tools your agent has, using the squash method
+to merge.
 
 Every rule in finishing-work.md section 9 still binds. In particular: read the
 bare report above before opening anything, never merge with checks failing, and
 never merge a pull request you did not open.
 
-The remote branch cannot be deleted from this session by any available route.
-With "Automatically delete head branches" enabled on the repository, GitHub
-deletes it on merge and no one needs to. Confirm it is gone with:
+Once it is merged, retire the branch with:
 
-  git ls-remote --heads origin <branch>
+  .\scripts\finish.ps1 -Cleanup -Sha <the squashed commit>
 
-and if it is still there, say so rather than retrying - it will not succeed.
+If this session is refused the delete, that run says so, and says whether origin
+still lists the branch.
 '@
     }
     'no-github-remote' {
         $CapGithubRoute = 'none'
-        $CapRemoteBranchDelete = 1
         $EnvLabel = 'repository whose origin gh cannot reach'
         $EnvRoute = @"
-gh works, but origin is not on a GitHub host it is logged in to:
+origin is not on a GitHub host that gh is logged in to here:
 
   origin      $EnvOriginUrl
 
-so there is no pull request to open or merge from here. Everything this script
-does with git still works. If origin is on a GitHub Enterprise host, log in to it:
+so this script has no pull request to open or merge from here. Everything this script
+does with git still works. If origin is on a GitHub Enterprise host, install gh per
+docs/development/setting-up.md section 3.3 and log in to that host:
 
   gh auth login --hostname <host>
 
@@ -217,7 +206,6 @@ never by pushing to the base branch, then retire it with:
     }
     default {
         $CapGithubRoute = 'none'
-        $CapRemoteBranchDelete = 1
         $EnvLabel = 'workstation without a usable gh'
         $EnvRoute = @'
 gh is not installed, or is installed but not authenticated.
@@ -231,14 +219,12 @@ gh is not installed, or is installed but not authenticated.
 function Write-EnvCapabilitiesReport {
     $prs = switch ($CapGithubRoute) {
         'gh'  { 'gh' }
-        'mcp' { 'GitHub MCP tools - gh is not usable here' }
+        'agent-tools' { "your agent's GitHub tools - gh is not usable here" }
         default {
             if ($EnvTier -eq 'no-github-remote') { 'no route - origin is not a GitHub host gh is logged in to' }
             else { 'no route - gh is missing or unauthenticated' }
         }
     }
-    $del = if ($CapRemoteBranchDelete -eq 1) { 'remote and local' }
-           else { "local only - the remote branch is GitHub's to delete on merge" }
     $variant = if ($EnvPlatform -eq 'windows') { 'scripts/*.ps1' } else { 'scripts/*.sh' }
 
     Write-Host "environment   $EnvLabel"
@@ -247,7 +233,6 @@ function Write-EnvCapabilitiesReport {
     Write-Host "scripts       $variant"
     Write-Host "git           available (fetch, merge, push to your own branch)"
     Write-Host "pull requests $prs"
-    Write-Host "branch delete $del"
     if ($EnvRoute) {
         Write-Host ''
         Write-Host $EnvRoute
@@ -260,7 +245,6 @@ function Write-EnvCapabilitiesExport {
     Write-Output "ENV_LABEL=$EnvLabel"
     Write-Output "CAP_GH=$CapGh"
     Write-Output "CAP_GITHUB_ROUTE=$CapGithubRoute"
-    Write-Output "CAP_REMOTE_BRANCH_DEL=$CapRemoteBranchDelete"
     Write-Output "ENV_ORIGIN_HOST=$EnvOriginHost"
 }
 

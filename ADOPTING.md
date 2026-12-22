@@ -8,7 +8,7 @@ Every step is something you do once. Nothing here edits the shipped scripts or p
 
 An agent adopting this runs from the root of the adopting repository, never from a clone of this one, and reads this clone only as the source it copies from.
 
-The workflow needs a GitHub `origin` and `gh`. Without `gh`, only the bare run of `scripts/finish.*` works.
+The workflow needs a GitHub `origin` and `gh`. Without `gh`, the bare run of `scripts/finish.*` works, `--pr` pushes and prints what to open the pull request with, and `--merge` stops.
 
 An agent adopting this asks the user each question below and waits for the answers. On a new repository most answers are "none yet", and the default stands.
 
