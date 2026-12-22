@@ -2105,23 +2105,37 @@ $script:RemoteTip    = ''   # what the branch is on origin, empty when origin do
 $script:MergedHead   = ''   # the branch commit a merged pull request squashed, when gh named one
 $script:UnlandedFrom = ''   # the newest commit whose successors undo work the base holds
 
+# What refs/heads/<Name> names on origin, as an object: Ok, whether origin could be read;
+# Tip, empty when origin does not have the branch; Said, git's words. ls-remote matches a
+# name by its last components, so other/feat/x answers for feat/x: the full ref is asked
+# for, and compared.
+function Get-RemoteTip {
+    param([string]$Name)
+    $out = @(Invoke-Quiet { git ls-remote origin "refs/heads/$Name" 2>&1 })
+    $ok = ($LASTEXITCODE -eq 0)
+    $tip = ''
+    if ($ok) {
+        foreach ($l in $out) {
+            $sha, $ref = "$l" -split "`t"
+            if ($ref -ceq "refs/heads/$Name") { $tip = $sha }
+        }
+    }
+    return [pscustomobject]@{ Ok = $ok; Tip = $tip; Said = @(Get-GitSaid $out) }
+}
+
 # Reads both tips of a branch, origin's from origin itself. An origin that cannot be read
 # is a stop: unknown is not gone.
 function Read-Tips {
     param([string]$Name)
     $script:LocalTip = "$(@(Invoke-Quiet { git rev-parse --verify -q "refs/heads/$Name^{commit}" 2>$null }) | Select-Object -First 1)"
 
-    $out = @(Invoke-Quiet { git ls-remote origin "refs/heads/$Name" 2>&1 })
-    if ($LASTEXITCODE -ne 0) {
-        Stop-Now "origin could not be read to say whether it still has $Name" ((Format-GitSaid (Get-GitSaid $out)) + @(
+    $read = Get-RemoteTip $Name
+    if (-not $read.Ok) {
+        Stop-Now "origin could not be read to say whether it still has $Name" ((Format-GitSaid $read.Said) + @(
             'the remote branch may hold commits nobody here has seen, so nothing is deleted on a',
             'guess. Fix the connection and re-run'))
     }
-    $script:RemoteTip = ''
-    foreach ($l in $out) {
-        $sha, $ref = "$l" -split "`t"
-        if ($ref -ceq "refs/heads/$Name") { $script:RemoteTip = $sha }
-    }
+    $script:RemoteTip = $read.Tip
     if (-not $script:RemoteTip) { return }
 
     Invoke-Quiet { git cat-file -e "$($script:RemoteTip)^{commit}" *> $null }
@@ -2417,16 +2431,13 @@ function Update-LocalBase {
     $script:CleanupNotes += "$($script:BaseName) not updated (primary checkout is on $x)"
 }
 
-# What origin says about a branch: present, gone, or unknown. `git ls-remote` prints
-# nothing to stdout both when the branch is absent and when the read itself fails, so the
-# exit code is what separates them: an empty answer from a failed read is not a retired
-# claim. Read-only, so -DryRun does not gate it.
+# What origin says about a branch: present, gone, or unknown. A failed read is not a
+# retired claim, so it is never reported as gone. Read-only, so -DryRun does not gate it.
 function Get-RemoteBranchState {
     param([string]$Name)
-    $lines = @(Invoke-Quiet { git ls-remote --heads origin $Name 2>$null })
-    $rc = $LASTEXITCODE
-    if ($rc -ne 0) { return 'unknown' }
-    if (@($lines | Where-Object { "$_".Trim() }).Count -gt 0) { return 'present' }
+    $read = Get-RemoteTip $Name
+    if (-not $read.Ok) { return 'unknown' }
+    if ($read.Tip) { return 'present' }
     return 'gone'
 }
 
@@ -2517,7 +2528,7 @@ function Remove-RemoteBranch {
         default {
             Write-Fine "remote branch $BranchRef could not be deleted, and origin could not be read to say"
             Write-Fine 'whether it is still there. Read it before reporting the claim retired:'
-            Write-Fine "  git ls-remote --heads origin $(Format-ShellWord $BranchRef)"
+            Write-Fine "  git ls-remote origin $(Format-ShellWord "refs/heads/$BranchRef")"
             $script:CleanupNotes += 'remote branch not deleted (origin unreadable)'
         }
     }

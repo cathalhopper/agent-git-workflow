@@ -2069,12 +2069,22 @@ LOCAL_TIP=''      # what refs/heads/<branch> names here, empty when there is no 
 REMOTE_TIP=''     # what the branch is on origin, empty when origin does not have it
 UNLANDED_FROM=''  # the newest commit whose successors undo work the base holds
 
+# Prints what refs/heads/$1 names on origin, or nothing when origin does not have it. Fails
+# when origin cannot be read, leaving git's words in $ERR_FILE. ls-remote matches a name by
+# its last components, so other/feat/x answers for feat/x: the full ref is asked for, and
+# compared.
+remote_tip() {
+  local out
+  out=$(git ls-remote origin "refs/heads/$1" 2>"$ERR_FILE") || return 1
+  printf '%s\n' "$out" | awk -v ref="refs/heads/$1" '$2 == ref { print $1 }'
+}
+
 # Reads both tips of a branch, origin's from origin itself. An origin that cannot be read
 # is a stop: unknown is not gone.
 read_tips() {
-  local branch="$1" out said
+  local branch="$1" said
   LOCAL_TIP=$(git rev-parse --verify -q "refs/heads/$branch^{commit}" 2>/dev/null || true)
-  if ! out=$(git ls-remote origin "refs/heads/$branch" 2>"$ERR_FILE"); then
+  if ! REMOTE_TIP=$(remote_tip "$branch"); then
     said=$(git_said)
     stop \
       "origin could not be read to say whether it still has $branch" \
@@ -2082,7 +2092,6 @@ read_tips() {
       'the remote branch may hold commits nobody here has seen, so nothing is deleted on a' \
       'guess. Fix the connection and re-run'
   fi
-  REMOTE_TIP=$(printf '%s\n' "$out" | awk -v ref="refs/heads/$branch" '$2 == ref { print $1 }')
   if [ -n "$REMOTE_TIP" ] && ! git cat-file -e "$REMOTE_TIP^{commit}" 2>/dev/null; then
     stop \
       "origin/$branch holds a commit this checkout does not have" \
@@ -2354,15 +2363,12 @@ update_local_base() {
   add_cleanup "$BASE not updated (primary checkout is on $x)"
 }
 
-# What origin says about a branch: present, gone, or unknown. `git ls-remote` prints
-# nothing to stdout both when the branch is absent and when the read itself fails, so the
-# exit code is what separates them: an empty answer from a failed read is not a retired
-# claim. Read-only, so --dry-run does not gate it.
+# What origin says about a branch: present, gone, or unknown. A failed read is not a
+# retired claim, so it is never reported as gone. Read-only, so --dry-run does not gate it.
 remote_branch_state() {
-  local out rc=0
-  out=$(git ls-remote --heads origin "$1" 2>/dev/null) || rc=$?
-  if [ "$rc" -ne 0 ]; then printf 'unknown'
-  elif [ -n "$out" ]; then printf 'present'
+  local tip
+  if ! tip=$(remote_tip "$1"); then printf 'unknown'
+  elif [ -n "$tip" ]; then printf 'present'
   else printf 'gone'
   fi
 }
@@ -2447,7 +2453,7 @@ delete_remote_branch() {
     *)
       fine "remote branch $branch could not be deleted, and origin could not be read to say"
       fine 'whether it is still there. Read it before reporting the claim retired:'
-      fine "  git ls-remote --heads origin $(shell_quote "$branch")"
+      fine "  git ls-remote origin $(shell_quote "refs/heads/$branch")"
       add_cleanup 'remote branch not deleted (origin unreadable)'
       ;;
   esac
