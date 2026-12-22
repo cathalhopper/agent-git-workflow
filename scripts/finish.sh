@@ -288,6 +288,8 @@ load_config() {
     ''|*[!0-9]*) echo 'workflow.conf: LARGE_DIFF_LINES must be a whole number' >&2; exit 2 ;;
   esac
 
+  check_scaffolding_pattern
+
   local pair
   while IFS= read -r pair; do
     [ -n "$pair" ] || continue
@@ -302,6 +304,25 @@ load_config() {
   done <<EOF
 $(each_item "$BASE_BY_PREFIX")
 EOF
+}
+
+# SCAFFOLDING_PATTERN is read by grep -E here and by .NET in the paired script. A pattern
+# the two read differently, or one grep rejects - which would otherwise make the whole scan
+# report nothing - is refused. scripts/workflow.conf states what a pattern may hold.
+check_scaffolding_pattern() {
+  local bare rc=0
+  [ -n "$SCAFFOLDING_PATTERN" ] || return 0
+  bare=$(printf '%s\n' "$SCAFFOLDING_PATTERN" | sed 's/\\[^[:alnum:]]//g')
+  case "$bare" in
+    *\\*|*'(?'*)
+      echo 'workflow.conf: SCAFFOLDING_PATTERN holds \ before a letter or digit, or (?, which bash and PowerShell read differently' >&2
+      exit 2 ;;
+  esac
+  grep -E -e "$SCAFFOLDING_PATTERN" >/dev/null 2>&1 <<<'' || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo "workflow.conf: SCAFFOLDING_PATTERN is not a valid extended regular expression: $SCAFFOLDING_PATTERN" >&2
+    exit 2
+  fi
 }
 
 # Prints "prefix base" for each BASE_BY_PREFIX pair, one per line.
@@ -1054,7 +1075,7 @@ added_lines() {
 }
 
 # Prints "path:lineno" for every added line whose content matches the extended regular
-# expression $1, sorted. $2 is 'i' for a case-insensitive match and empty otherwise. $3 is
+# expression $1, in diff order. $2 is 'i' for a case-insensitive match and empty otherwise. $3 is
 # an extended regular expression that excludes a content line from the result, or empty.
 #
 # The path is not part of the match. added_lines emits "path:lineno<TAB>content", so a
@@ -1086,7 +1107,7 @@ match_added_content() {
   printf '%s\n' "$lines" | awk -v nums="$nums" '
     BEGIN { n = split(nums, a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i] + 0] = 1 }
     (FNR in want) { i = index($0, "\t"); print (i ? substr($0, 1, i - 1) : $0) }
-  ' | sort -u
+  '
 }
 
 # True when $1 is one of workflow.conf's LOCKFILES, by file name anywhere in the tree.

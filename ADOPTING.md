@@ -82,7 +82,7 @@ Every key has a default, so start with the ones that are wrong for you.
 | `CHECK_COMMAND`, `CHECK_COMMAND_WINDOWS` | Your one local check command is not `scripts/check.*`. None ships with this set: write it, or name yours here |
 | `LOCKFILES` | Your ecosystem's lockfile is not in the list |
 | `GOVERNING_PATHS` | A file changes the rules for everyone, such as a pinned toolchain file. Narrow `scripts/*` to the shipped scripts if the project keeps others there |
-| `SCAFFOLDING_PATTERN` | Your language has a debug leftover the built-in pattern misses, such as `print\(` in Python or `fmt\.Println` in Go |
+| `SCAFFOLDING_PATTERN` | Your language has a debug leftover the built-in pattern misses, such as `print\(` in Python or `fmt\.Println` in Go. The comment above the key says which expressions both shells accept |
 | `LARGE_DIFF_LINES` | 2000 changed lines is the wrong threshold for a finding |
 
 With `DEFAULT_BASE=develop`, the adoption lands on `develop`, and `scripts/finish.*` reaches `main` only with the next release. A `hotfix/` branch cut from `main` before that has no scripts: release first.

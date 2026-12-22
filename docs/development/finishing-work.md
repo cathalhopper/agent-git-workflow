@@ -113,7 +113,7 @@ Do not open a PR you already know is red.
 | `lockfile` | the file names in `LOCKFILES`, case-sensitive | `--acknowledge` |
 | `repo-governing` | the patterns in `GOVERNING_PATHS`, case-sensitive | `--acknowledge` |
 | `binary file` | an added file `.gitattributes` marks `binary` | `--acknowledge` |
-| `debug scaffolding` | the content of an added line matching the built-in leftover pattern or `SCAFFOLDING_PATTERN`, outside the shipped `scripts/finish.*`, `setup.*` and `env-capabilities.*` | none — a finding only |
+| `debug scaffolding` | the content of an added line matching the built-in leftover pattern or `SCAFFOLDING_PATTERN`, case-sensitive, outside the shipped `scripts/finish.*`, `setup.*` and `env-capabilities.*` | none — a finding only |
 | `behind the base` | commits on `origin/main` the branch does not hold, and the files `git merge-tree` predicts a merge conflicts in | none — a finding only, on the bare run |
 | `not pushed` | commits not on `origin/<branch>`, or a branch `origin` does not have | none — a finding only, on the bare run |
 | `large diff` | more changed lines than `LARGE_DIFF_LINES` | none — a finding only |
@@ -306,6 +306,7 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 | `git fetch could not reach origin` | The fetch failed, and `origin` does not answer `git ls-remote` either | Fix the connection and re-run. Every check reads remote-tracking refs, and one against a stale remote answers with an authority it has not earned |
 | `warning  git fetch could not update <remote>` (a warning, not a stop) | Another remote in this checkout does not fetch — a fork keeps its `upstream` here. The run reads `origin` alone and goes on | Fix that remote's URL, or remove it with `git remote remove <name>` |
 | `git fetch --prune origin failed` | The fetch failed while `origin` answers a read, so the connection is not the cause | Act on what git said above the stop, then re-run |
+| `workflow.conf: SCAFFOLDING_PATTERN …` (exit 2) | The pattern is not valid, or holds a form the bash and PowerShell scripts read differently | Rewrite it with what the comment above the key in `scripts/workflow.conf` allows |
 | `the working tree is not clean` | Uncommitted changes exist in exactly one place | Decide what they are for and commit or remove them yourself. The script never stashes them |
 | `you did not create this branch` | The claim commit's author is not your git identity | Tell the owner it looks ready, and wait. If the base the stop names is wrong, re-run with `--base <branch>` instead |
 | `origin/<base> does not exist` | The resolved base is not on the remote, usually because `origin/HEAD` is unset and the base is not `main` | Set `DEFAULT_BASE` in `scripts/workflow.conf` |

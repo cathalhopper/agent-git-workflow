@@ -830,6 +830,8 @@ function Import-WorkflowConfig {
     }
     $script:LargeDiffLines = [int]$script:LargeDiffLines
 
+    Import-ScaffoldingPattern
+
     foreach ($pair in (Get-ConfigItems $script:BaseByPrefix)) {
         if ($pair -notmatch '^[^:]+:[^:]+$') {
             Write-Err "workflow.conf: BASE_BY_PREFIX entries are prefix:base, not '$pair'" -ForegroundColor Red
@@ -841,6 +843,37 @@ function Import-WorkflowConfig {
             exit 2
         }
     }
+}
+
+# SCAFFOLDING_PATTERN is read by .NET here and by grep -E in the bash twin. A pattern the
+# two read differently, or one that is not valid, is refused, and the POSIX classes .NET
+# does not have are spelled out. scripts/workflow.conf states what a pattern may hold.
+function Import-ScaffoldingPattern {
+    $given = $script:ScaffoldingPattern
+    if (-not $given) { return }
+    $bare = $given -replace '\\[^A-Za-z0-9]', ''
+    if ($bare.Contains('\') -or $bare.Contains('(?')) {
+        Write-Err 'workflow.conf: SCAFFOLDING_PATTERN holds \ before a letter or digit, or (?, which bash and PowerShell read differently' -ForegroundColor Red
+        exit 2
+    }
+
+    $net = $given
+    $classes = @{
+        '[:space:]' = ' \t\r\n\f\v'; '[:blank:]' = ' \t'; '[:digit:]' = '0-9'; '[:xdigit:]' = '0-9A-Fa-f'
+        '[:alpha:]' = 'A-Za-z'; '[:alnum:]' = 'A-Za-z0-9'; '[:upper:]' = 'A-Z'; '[:lower:]' = 'a-z'
+        '[:punct:]' = '!-/:-@\[-\x60{-~'; '[:graph:]' = '!-~'; '[:print:]' = ' -~'; '[:cntrl:]' = '\x00-\x1f\x7f'
+    }
+    foreach ($class in $classes.Keys) { $net = $net.Replace($class, $classes[$class]) }
+
+    $valid = $net -notmatch '\[:[a-z]+:\]'
+    if ($valid) {
+        try { [void][regex]::IsMatch('', $net) } catch { $valid = $false }
+    }
+    if (-not $valid) {
+        Write-Err "workflow.conf: SCAFFOLDING_PATTERN is not a valid extended regular expression: $given" -ForegroundColor Red
+        exit 2
+    }
+    $script:ScaffoldingPattern = $net
 }
 
 # The BASE_BY_PREFIX pairs, as objects with a Prefix and a Base.
