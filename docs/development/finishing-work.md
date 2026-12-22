@@ -308,7 +308,7 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 | `you did not create this branch` | The claim commit's author is not your git identity | Tell the owner it looks ready, and wait. If the base the stop names is wrong, re-run with `--base <branch>` instead |
 | `origin/<base> does not exist` | The resolved base is not on the remote, usually because `origin/HEAD` is unset and the base is not `main` | Set `DEFAULT_BASE` in `scripts/workflow.conf` |
 | `cannot tell which base branch this branch targets` | Two candidate bases are equally distant from `HEAD`, and the script does not guess | Say which: `--base <branch>` (`-Base` in PowerShell). See [`starting-new-work.md`](starting-new-work.md) §4.3 |
-| `some changed files need a decision` | A path from the §2 check 5 table was flagged | Look at each one. If it belongs, re-run with `--acknowledge <path,...>` |
+| `some changed files need a decision` | A path from the §2 check 5 table was flagged | Look at each one. Add the ones that belong to the same `--pr` run with `--acknowledge "<path,...>"`. The stop lists the paths and does not write that command for you |
 | a project scan stops, naming a `--declare` value | `scripts/finish-project.*` found a change that needs a human assertion | If intended, re-run with `--declare <name>`. If not, investigate before anything else |
 | `--declare names something no scan asked for` (exit 2) | The declared name matched no stop on this run | Remove it. A declaration only answers a stop that fired |
 | `an added line looks like a credential` | The secret scan matched an added line | Change the line. There is no flag to wave it through |

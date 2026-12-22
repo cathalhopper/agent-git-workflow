@@ -1349,11 +1349,14 @@ function Test-Acknowledgements {
     $unacked = @($script:Flagged | Where-Object { $script:Acknowledged -notcontains $_ } | Select-Object -Unique)
     if ($unacked.Count -gt 0) {
         Stop-Now 'some changed files need a decision before this opens a pull request' @(
-            'these were flagged above. Look at each one, and if it belongs in the branch, say so:',
+            'these were flagged above:',
             '',
             (($unacked | ForEach-Object { "  $_" }) -join "`n"),
             '',
-            ('  .\scripts\finish.ps1 -Pr -Testing "{0}" -Acknowledge "{1}"' -f $Testing, ($unacked -join ',')),
+            'Name each one you have looked at and mean to include, comma-separated, on the same',
+            '-Pr run:',
+            '',
+            '  -Acknowledge "<path,...>"',
             '',
             'What you acknowledge goes into the pull request body, where a reviewer sees it')
     }
@@ -2322,9 +2325,9 @@ try {
         Write-Host ''
         Write-Plain 'Next, when you have read the above and you are satisfied:'
         if ($script:Flagged.Count -gt 0) {
-            Write-Host ('  .\scripts\finish.ps1 -Pr -Testing "<what you actually ran>" -Acknowledge "{0}"' -f `
-                (@($script:Flagged | Select-Object -Unique) -join ',')) -ForegroundColor White
-            Write-Fine '-Acknowledge names the flagged paths above - only the ones you have looked at'
+            Write-Host '  .\scripts\finish.ps1 -Pr -Testing "<what you actually ran>" -Acknowledge "<path,...>"' -ForegroundColor White
+            Write-Fine '-Acknowledge takes the flagged paths you have looked at and mean to include. Flagged:'
+            foreach ($f in @($script:Flagged | Select-Object -Unique)) { Write-Fine "  $f" }
         }
         else {
             Write-Host '  .\scripts\finish.ps1 -Pr -Testing "<what you actually ran>"' -ForegroundColor White

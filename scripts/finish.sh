@@ -1320,7 +1320,7 @@ ACK_OK=''
 check_acknowledgements() {
   [ -n "$FLAGGED" ] || return 0
 
-  local acked='' item found
+  local acked='' item found f
   if [ -n "$ACK" ]; then
     while IFS= read -r item; do
       [ -n "$item" ] || continue
@@ -1337,17 +1337,17 @@ EOF
         printf '%s\n' "$FLAGGED" | sed 's/^/  /' >&2
         exit 2
       fi
-      acked="${acked}${acked:+, }$item"
+      acked="${acked}${acked:+$'\n'}$item"
     done <<EOF
 $(printf '%s' "$ACK" | tr ',' '\n' | sed 's/^ *//; s/ *$//')
 EOF
   fi
 
-  local unacked='' f
+  local unacked=''
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    case ",$(printf '%s' "$acked" | tr -d ' ')," in
-      *",$f,"*) : ;;
+    case $'\n'"$acked"$'\n'"$unacked"$'\n' in
+      *$'\n'"$f"$'\n'*) : ;;
       *) unacked="${unacked}${unacked:+$'\n'}$f" ;;
     esac
   done <<EOF
@@ -1357,16 +1357,19 @@ EOF
   if [ -n "$unacked" ]; then
     stop \
       'some changed files need a decision before this opens a pull request' \
-      'these were flagged above. Look at each one, and if it belongs in the branch, say so:' \
+      'these were flagged above:' \
       '' \
       "$(printf '%s\n' "$unacked" | sed 's/^/  /')" \
       '' \
-      "  ./scripts/finish.sh --pr --testing \"$TESTING\" --acknowledge \"$(printf '%s' "$unacked" | tr '\n' ',' | sed 's/,$//')\"" \
+      'Name each one you have looked at and mean to include, comma-separated, on the same' \
+      '--pr run:' \
+      '' \
+      '  --acknowledge "<path,...>"' \
       '' \
       'What you acknowledge goes into the pull request body, where a reviewer sees it'
   fi
 
-  ACK_OK="$acked"
+  ACK_OK=$(printf '%s\n' "$acked" | paste -sd, - | sed 's/,/, /g')
 }
 
 # --------------------------------------------------- section 3: bring up to date
@@ -2275,9 +2278,10 @@ main() {
     echo ''
     plain 'Next, when you have read the above and you are satisfied:'
     if [ -n "$FLAGGED" ]; then
-      printf '  %s./scripts/finish.sh --pr --testing "<what you actually ran>" --acknowledge "%s"%s\n' \
-        "$BOLD" "$(printf '%s\n' "$FLAGGED" | awk '!seen[$0]++' | paste -sd, -)" "$RESET"
-      fine '--acknowledge names the flagged paths above - only the ones you have looked at'
+      printf '  %s./scripts/finish.sh --pr --testing "<what you actually ran>" --acknowledge "<path,...>"%s\n' \
+        "$BOLD" "$RESET"
+      fine '--acknowledge takes the flagged paths you have looked at and mean to include. Flagged:'
+      printf '%s\n' "$FLAGGED" | awk '!seen[$0]++' | while IFS= read -r f; do fine "  $f"; done
     else
       printf '  %s./scripts/finish.sh --pr --testing "<what you actually ran>"%s\n' "$BOLD" "$RESET"
     fi
