@@ -45,7 +45,7 @@ The rules that matter most:
 - Never resolve a conflict in a binary, generated, scene or asset file — these do not merge
 - After a squash merge, confirm the work is on the base with `git log` before deleting the local branch
 - Never merge with checks failing
-- Never `--declare` a change you did not intend, and never `--acknowledge` a path you did not look at
+- Never `--declare` a change you did not intend, and never `--acknowledge` a path or a line you did not look at
 
 ## Missing tools
 
