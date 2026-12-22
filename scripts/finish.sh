@@ -467,10 +467,12 @@ q() { "$@"; }
 # $1 as one word a shell reads back unchanged: as it is where every character is plain, and
 # in single quotes otherwise. Every value a message puts on a command line goes through it.
 shell_quote() {
+  local quoted
   case "$1" in
     ''|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/=:-]*)
       # Captured, because the sed on macOS ends its last line whether or not the input did.
-      printf "'%s'" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")" ;;
+      quoted=$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")
+      printf "'%s'" "$quoted" ;;
     *) printf '%s' "$1" ;;
   esac
 }

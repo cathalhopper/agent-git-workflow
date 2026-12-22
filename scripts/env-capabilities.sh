@@ -229,7 +229,7 @@ env_capabilities_report() {
   echo "git           available (fetch, merge, push to your own branch)"
   echo "pull requests $(case "$CAP_GITHUB_ROUTE" in
                           gh)  echo 'gh' ;;
-                          agent-tools) echo 'your agent'"'"'s GitHub tools - gh is not usable here' ;;
+                          agent-tools) echo 'the GitHub tools your agent has - gh is not usable here' ;;
                           *)   if [ "$ENV_TIER" = 'no-github-remote' ]; then
                                  echo 'no route - origin is not a GitHub host gh is logged in to'
                                else

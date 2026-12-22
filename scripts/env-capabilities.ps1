@@ -219,7 +219,7 @@ gh is not installed, or is installed but not authenticated.
 function Write-EnvCapabilitiesReport {
     $prs = switch ($CapGithubRoute) {
         'gh'  { 'gh' }
-        'agent-tools' { "your agent's GitHub tools - gh is not usable here" }
+        'agent-tools' { 'the GitHub tools your agent has - gh is not usable here' }
         default {
             if ($EnvTier -eq 'no-github-remote') { 'no route - origin is not a GitHub host gh is logged in to' }
             else { 'no route - gh is missing or unauthenticated' }
