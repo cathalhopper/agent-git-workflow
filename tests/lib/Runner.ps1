@@ -1,4 +1,4 @@
-# The PowerShell half of the harness: finds bash, runs finish.ps1 in a box, and hands
+# The PowerShell half of the harness: finds bash, runs a script in a box, and hands
 # everything else to scenario.sh. Dot-sourced by tests/finish.Tests.ps1.
 # PowerShell 5.1.
 
@@ -67,7 +67,7 @@ function Invoke-ScriptUnderTest {
     Push-Location -LiteralPath (Get-Content -Encoding UTF8 -LiteralPath "$Box/cwd")
     try {
         # What fx_isolate does in tests/lib/fixture.sh.
-        Get-ChildItem Env: | Where-Object { $_.Name -cmatch '^(CLAUDE|GIT_|GH_)' } |
+        Get-ChildItem Env: | Where-Object { $_.Name -cmatch '^(CLAUDE|GIT_|GH_|AGW_)' } |
             ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
         foreach ($line in (Get-Content -Encoding UTF8 -LiteralPath "$Box/env")) {
             $name, $value = $line -split '=', 2
@@ -79,9 +79,22 @@ function Invoke-ScriptUnderTest {
         }
         $env:PATH = $script:PathFirst + [System.IO.Path]::PathSeparator + $env:PATH
 
-        $arguments = @(Get-Content -Encoding UTF8 -LiteralPath "$Box/args")
-        $how = if ($Typed) { @('-Command', "$Typed; exit `$LASTEXITCODE") } else { @('-File', './scripts/finish.ps1') + $arguments }
-        $said = @('' | & $script:Shell -NoProfile -NonInteractive -ExecutionPolicy Bypass @how 2>&1)
+        $name = Get-Content -LiteralPath "$Box/script"
+        if ($Typed) {
+            $said = @('' | & $script:Shell -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+                -Command "$Typed; exit `$LASTEXITCODE" 2>&1)
+        }
+        elseif ($script:OnWindows) {
+            $arguments = @(Get-Content -Encoding UTF8 -LiteralPath "$Box/args")
+            $said = @('' | & $script:Shell -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+                -File "./scripts/$name.ps1" @arguments 2>&1)
+        }
+        else {
+            # Outside Windows, PowerShell expands src/* in an argument of a native command, and
+            # nothing quotes one in an array. So bash starts the shell, and reads the arguments.
+            $start = 'box=$0 shell=$1 script=$2; set --; while IFS= read -r a; do set -- "$@" "$a"; done < "$box/args"; exec "$shell" -NoProfile -NonInteractive -File "$script" "$@"'
+            $said = @('' | & (Get-TestBash) -c $start $Box $script:Shell "./scripts/$name.ps1" 2>&1)
+        }
         $code = $LASTEXITCODE
     }
     finally {

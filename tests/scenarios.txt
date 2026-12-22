@@ -1,5 +1,5 @@
 # The scenario table. Both runners read it: tests/finish.bats runs every row through
-# finish.sh, tests/finish.Tests.ps1 through finish.ps1, and a row that passes in both is
+# the bash half, tests/finish.Tests.ps1 through the PowerShell half, and a row that passes in both is
 # the proof that the two halves behave identically there. tests/README.md says how to add one.
 #
 # id      Consecutive rows with one id are the steps of one test, in one box.
@@ -9,8 +9,8 @@
 #                   is made live. "pending,ps1" is pending there and live in the other shell
 #         old-git   runs only on a git older than 2.38; every other row needs 2.38
 # setup   words from tests/lib/setups.sh, run in order. "+" continues the box as it is
-# args    written for finish.sh; the harness spells them for finish.ps1. {LANDED} is a value
-#         a setup recorded
+# args    written for bash; the harness spells them for PowerShell. {LANDED} is a value a setup
+#         recorded. A row runs finish.*, or claim.* where its first word is claim
 # exit    0, 1 (stop), 2 (usage), 3 (not yet)
 # state   same      nothing changed: refs, trees, stashes, worktrees, config, origin, GitHub
 #         moved     something did
@@ -139,8 +139,70 @@ cleanup-unknown-sha       | live | claimed pr                   | --cleanup --sh
 cleanup-dirty             | live | claimed pr landed dirty      | --cleanup | 1 | same | the primary checkout is on feat/api-rate-limiting and has uncommitted changes | | branch-kept
 cleanup-remote-unreachable | live | claimed pr landed origin-gone | --cleanup | 1 | same | git fetch could not reach origin | |
 
+# ---- a pull request that claim.* opened as a draft
+pr-readies-draft          | live | claimed pr pr-draft          | --pr --testing "ran the suite" | 0 | moved | | is no longer a draft | pushed pr-open
+pr-keeps-draft            | live | claimed unpushed pr pr-draft | --pr --draft --testing "ran the suite" | 0 | moved | | already open | pr-draft
+pr-readies-dry-run        | live | claimed pr pr-draft          | --pr --dry-run --testing "ran the suite" | 0 | same | | gh pr ready 1 |
+pr-ready-fails            | live | claimed pr pr-draft pr-ready-fails | --pr --testing "ran the suite" | 1 | moved | gh pr ready failed for pull request #1 | HTTP 502 | pr-draft
+pr-draft-not-yours        | live | claimed pr pr-draft pr-theirs | --pr --testing "ran the suite" | 1 | same | pull request #1 was opened by bob, not by you (alice) | | pr-draft
+
+# ---- claim.*, the bare report
+claim-report              | live | cloned                       | claim | 0 | same | | 0 live claim(s) |
+claim-report-rival        | live | cloned rival                 | claim | 0 | same | | Scope:    Retry storm. |
+claim-report-dormant      | live | cloned rival-dormant         | claim | 0 | same | | dormant: no commits for |
+claim-report-landed       | live | claimed pr landed            | claim | 0 | same | | origin/feat/api-rate-limiting - already on origin/main |
+claim-report-abandoned    | live | cloned rival-abandoned       | claim | 0 | same | | origin/fix/api-429-retry-storm - abandoned by |
+claim-report-no-gh        | live | cloned no-gh                 | claim | 0 | same | | skipped: no gh here |
+claim-report-dirty        | live | cloned dirty                 | claim | 1 | same | the working tree is not clean | notes.txt |
+claim-report-unreachable  | live | cloned origin-gone           | claim | 1 | same | git fetch could not reach origin | git said: |
+claim-report-one-branch   | live | cloned one-branch-clone      | claim | 1 | same | this clone does not fetch every branch of origin | git remote set-branches |
+
+# ---- claim.* --claim, refused before anything changes
+claim-dry-run             | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no --draft-pr --dry-run | 0 | same | | dry run complete |
+claim-dirty               | live | cloned dirty                 | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no | 1 | same | the working tree is not clean | |
+claim-unreachable         | live | cloned origin-gone           | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no | 1 | same | git fetch could not reach origin | |
+claim-bad-name            | live | cloned                       | claim --claim feat/a..b --scope "Limits." --touches "src/*" --split no | 2 | same | | not a valid branch name: feat/a..b |
+claim-bad-type            | live | cloned                       | claim --claim feature/limits --scope "Limits." --touches "src/*" --split no | 2 | same | | does not start with a type |
+claim-bad-base            | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no --base release | 2 | same | | release is not a base for feat/ branches |
+claim-prose-touches       | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "the api layer" --split no | 2 | same | | not a path or a glob: the api layer |
+claim-without-scope       | live | cloned                       | claim --claim {BRANCH} --touches "src/*" --split no | 2 | same | | <one or two sentences, on one line> |
+claim-unknown-flag        | live | cloned                       | claim --nope | 2 | same | | unknown argument: |
+claim-stray-word          | live | cloned                       | claim {BRANCH} | 2 | same | | unknown argument: feat/api-rate-limiting |
+claim-missing-value       | live | cloned                       | claim --claim | 2 | same | | laim needs a value |
+claim-name-exists         | live | cloned rival-same-name       | claim --claim {BRANCH} --scope "Limits." --touches "docs/*" --split no | 1 | same | origin/feat/api-rate-limiting already exists | Bob Example <bob@example.com> |
+claim-local-exists        | live | cloned local-branch          | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no | 1 | same | there is already a local branch called feat/api-rate-limiting | |
+claim-overlap             | live | cloned rival                 | claim --claim {BRANCH} --scope "Limits." --touches "src/limits.txt" --split no | 1 | same | this work overlaps a claim that is already on origin | origin/fix/api-429-retry-storm |
+claim-overlap-by-file     | live | cloned rival-no-claim        | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no | 1 | same | this work overlaps a claim that is already on origin | it changes src/retry.txt |
+claim-acknowledge-blind   | live | cloned rival                 | claim --claim {BRANCH} --scope "Limits." --touches "docs/*" --split no --acknowledge fix/api-429-retry-storm | 2 | same | | names a branch this run did not flag: fix/api-429-retry-storm |
+
+# ---- claim.* --claim, made
+claim                     | live | cloned rival-abandoned       | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no | 0 | moved | | Claimed:  feat/api-rate-limiting | pushed claim-recorded pr-absent
+claim-acknowledged        | live | cloned rival                 | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no --acknowledge fix/api-429-retry-storm | 0 | moved | | acknowledged: fix/api-429-retry-storm | pushed claim-recorded overlap-recorded
+claim-draft               | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no --draft-pr | 0 | moved | | gh pr create --draft | pushed claim-recorded pr-draft
+claim-draft-without-gh    | live | cloned no-gh                 | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no --draft-pr | 3 | moved | | head   feat/api-rate-limiting | pushed claim-recorded pr-absent
+
+# ---- claims made at the same moment: Bob's push lands inside Alice's
+race-overlap-loses        | live | cloned rival-at-push         | claim --claim {BRANCH} --scope "Limits." --touches "src/limits.txt" --split no | 1 | moved | possible simultaneous claim | theirs - the earlier claim commit | pushed rival-kept
+race-overlap-keeps        | live | cloned rival-at-push-later   | claim --claim {BRANCH} --scope "Limits." --touches "src/limits.txt" --split no | 1 | moved | possible simultaneous claim | yours - the earlier claim commit | pushed rival-kept
+race-no-overlap           | live | cloned rival-at-push         | claim --claim {BRANCH} --scope "Limits." --touches "docs/*" --split no | 0 | moved | | arrived meanwhile, no overlap: origin/fix/api-429-retry-storm | pushed rival-kept
+race-same-name            | live | cloned same-name-at-push     | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no | 1 | moved | someone claimed this exact name a moment ago | Already done in this run | rival-kept claim-not-merged
+claim-push-refused        | live | cloned push-refused          | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no | 1 | moved | git push failed | not today | not-on-origin
+claim-hook-rewrites       | live | cloned rewriting-hook        | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no | 1 | moved | the claim commit does not read back as it was written | Nothing was pushed | not-on-origin
+
+# ---- two worktrees with one git identity, from claim to cleanup
+two-checkouts             | live | cloned empty-worktree        | claim --claim {BRANCH} --subject "rate limiting on the public API" --scope "Token-bucket rate limiting per API key." --touches "src/*" --split no --draft-pr | 0 | moved | | | pushed claim-recorded pr-draft
+two-checkouts             | live | work-pushed second-worktree  | | 1 | same | this branch was claimed from another checkout | run the script from there |
+two-checkouts             | live | first-worktree               | | 0 | same | | claimant      alice@example.com# |
+two-checkouts             | live | +                            | --pr --testing "ran the suite" | 0 | moved | | is no longer a draft | pushed pr-open
+two-checkouts             | live | landed from-primary          | --cleanup --branch {BRANCH} | 1 | same | this branch was claimed from another checkout | | branch-kept
+two-checkouts             | live | first-worktree               | --cleanup | 0 | moved | | worktree removed | branch-gone worktree-gone
+claimant-from-environment | live | cloned claimant-set          | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no | 0 | moved | | Claimant: loop-a | pushed
+claimant-from-environment | live | +                            | | 0 | same | | claimant      loop-a |
+claimant-from-environment | live | claimant-unset               | | 1 | same | this branch was claimed from another checkout | loop-a |
+
 # ---- git older than 2.38, which CI runs in an ubuntu:22.04 container with git 2.34
 old-git-report            | live,old-git | claimed                   | | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
+old-git-claim             | live,old-git | cloned                    | claim | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
 old-git-pr                | live,old-git | claimed unpushed no-gh    | --pr --testing "ran the suite" | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
 old-git-merge             | live,old-git | claimed pr                | --merge | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | |
 old-git-cleanup           | live,old-git | claimed old-commit        | --cleanup --sha {OLD} | 1 | same | git 2.34 is too old: this script needs 2.38 or newer | | branch-kept

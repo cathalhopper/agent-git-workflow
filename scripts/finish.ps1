@@ -35,7 +35,7 @@
                                 error. finish-project.ps1.example carries the contract.
 
     THE COMPLETE SET OF COMMANDS THAT CHANGE ANYTHING
-    Thirteen, and `git fetch` is the only one not behind Invoke-Mutating - it runs even
+    Fourteen, and `git fetch` is the only one not behind Invoke-Mutating - it runs even
     under -DryRun, because every answer this script gives depends on it. Nothing else in
     this file mutates anything.
 
@@ -45,6 +45,7 @@
       git push -u origin <branch>
       gh pr create --base <base> --title <t> --body-file <f> [--draft]
       gh pr edit <n> --body-file <f>
+      gh pr ready <n>
       gh pr merge <n> --squash --subject <t> --body-file <f> --match-head-commit <sha>
       git push origin --delete <branch>
       git switch <base>
@@ -107,7 +108,8 @@
       -Title
           Overrides the pull request title normally built from the branch type and the claim.
       -Draft
-          Open the pull request as a draft: visible, but not landable.
+          Open the pull request as a draft: visible, but not landable. Without it, -Pr marks a
+          draft you opened as ready.
       -Declare
           Comma-separated names, each one a declaration a project scan asked for on this run.
           A name no scan asked for is a usage error. What you declare is written into the pull
@@ -605,6 +607,8 @@ $script:InWorktree  = $false
 $script:Primary     = ''
 $script:Root        = ''
 $script:WtLocked    = ''
+$script:MyClaimant  = ''      # who this checkout claims as. claim.* writes it, and Test-Owner compares it
+$script:ClaimantFile = ''
 $script:BranchName  = ''
 $script:BaseName    = ''
 $script:BaseWhy     = ''
@@ -629,6 +633,11 @@ function Get-RepoContext {
     $gitDir    = (git rev-parse --path-format=absolute --git-dir)        | Select-Object -First 1
     $commonDir = (git rev-parse --path-format=absolute --git-common-dir) | Select-Object -First 1
     if ($gitDir -ne $commonDir) { $script:InWorktree = $true }
+
+    # Read here, once: cleanup leaves the worktree it is run from, and the file is that
+    # worktree's own.
+    $script:ClaimantFile = "$gitDir/agw-claimant"
+    $script:MyClaimant   = if ($env:AGW_CLAIMANT) { $env:AGW_CLAIMANT } else { Read-ClaimantFile $script:ClaimantFile }
 
     $script:Root = (git rev-parse --path-format=absolute --show-toplevel) | Select-Object -First 1
 
@@ -655,6 +664,25 @@ function Get-WorktreeForBranch {
     foreach ($line in @(git worktree list --porcelain)) {
         if ($line -like 'worktree *') { $path = $line.Substring(9) }
         elseif ($line -ceq $want) { return $path }
+    }
+    return ''
+}
+
+# The claimant a file holds, or an empty string where there is no such file.
+function Read-ClaimantFile {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return '' }
+    return [System.IO.File]::ReadAllText($Path).Replace("`r", '').TrimEnd("`n")
+}
+
+# Returns the path of the worktree whose claimant file holds $Claimant, or nothing.
+function Get-WorktreeForClaimant {
+    param([string]$Claimant)
+    foreach ($line in @(git worktree list --porcelain)) {
+        if ($line -notlike 'worktree *') { continue }
+        $path = $line.Substring(9)
+        $dir = @(Invoke-Quiet { git -C $path rev-parse --path-format=absolute --git-dir 2>$null }) | Select-Object -First 1
+        if ($dir -and (Read-ClaimantFile "$dir/agw-claimant") -ceq $Claimant) { return $path }
     }
     return ''
 }
@@ -855,12 +883,14 @@ $script:ClaimSha     = ''
 $script:ClaimSubject = ''
 $script:ClaimBody    = ''
 $script:ClaimAuthor  = ''
+$script:ClaimClaimant = ''
 $script:ScopeText    = ''
 $script:ClaimTouches = ''
 $script:Commits      = 0
 $script:GhLogin      = ''
 
-# Pulls one "Field: value" paragraph out of the claim commit body, joined onto one line.
+# Pulls one "Field: value" block out of the claim commit body, joined onto one line. It runs
+# to a blank line, the next field, or a trailer such as Co-Authored-By:.
 function Get-ClaimField {
     param([string]$Name)
     $inBlock = $false
@@ -874,6 +904,7 @@ function Get-ClaimField {
         }
         if ($inBlock) {
             if ($line.Trim() -eq '') { break }
+            if ($line -cmatch '^(Scope|Touches|Split|Claimant|Acknowledged):|^[A-Za-z]+(-[A-Za-z]+)+: ') { break }
             $buffer = "$buffer $($line.Trim())"
         }
     }
@@ -1104,6 +1135,10 @@ function Assert-GithubRoute {
 # a branch from before the workflow has no claim commit, and its first commit is read the
 # same way. Sets Claim*. Preflight and cleanup both call it, so neither merges nor deletes
 # a branch the other would refuse.
+#
+# Agents sharing one git identity all pass the author check, so where the claim commit has a
+# Claimant: trailer this checkout has to be that claimant as well. A claim without one is
+# judged by its author alone.
 function Test-Owner {
     param([string]$Tip)
     $meName  = (git config user.name)  | Select-Object -First 1
@@ -1139,6 +1174,24 @@ function Test-Owner {
             '',
             "finishing someone else's work is their decision and their timing - they may know",
             'something about it that you do not. Tell them it looks ready and wait')
+    }
+
+    $script:ClaimClaimant = Get-ClaimField 'Claimant'
+    if ($script:ClaimClaimant -and $script:ClaimClaimant -cne $script:MyClaimant) {
+        $mine = if ($script:MyClaimant) { $script:MyClaimant } else { '(no claimant)' }
+        $where = Get-WorktreeForClaimant $script:ClaimClaimant
+        $there = @()
+        if ($where) { $there = @('It was claimed in this worktree, so run the script from there:', "  $where") }
+        Stop-Now 'this branch was claimed from another checkout' (@(
+            "  claimed by     $($script:ClaimClaimant)",
+            "  this checkout  $mine",
+            'the git identity is the same, so another agent of yours may be working on it.') + $there + @(
+            '',
+            'Report it to the user and wait. Taking the branch over is their decision, once they',
+            'know nobody is working on it. It makes this checkout that claimant, and branches',
+            'claimed as the present one stop matching:',
+            '',
+            "  Set-Content -Encoding ASCII -LiteralPath $(Format-ShellWord $script:ClaimantFile) $(Format-ShellWord $script:ClaimClaimant)"))
     }
 }
 
@@ -1251,6 +1304,7 @@ function Invoke-Preflight {
     Write-Fine ("commits       {0} ahead of origin/{1}" -f $script:Commits, $script:BaseName)
     Write-Fine ("claim         {0}" -f $script:ClaimSubject)
     Write-Fine ("author        {0}" -f $script:ClaimAuthor)
+    if ($script:ClaimClaimant) { Write-Fine ("claimant      {0}" -f $script:ClaimClaimant) }
     if ($script:GhLogin) { Write-Fine ("github        {0}" -f $script:GhLogin) }
     if ($script:InWorktree) {
         Write-Fine ("worktree      {0}" -f $script:Root)
@@ -1720,6 +1774,7 @@ function Update-FromBase {
 $script:PrNumber = ''
 $script:PrUrl    = ''
 $script:PrTitle  = ''
+$script:PrIsDraft = $false
 
 # The branch-name prefix, from workflow.conf's BRANCH_TYPES. Empty when none matches.
 function Get-PrType {
@@ -1798,21 +1853,23 @@ function Build-PrBody {
 function Read-ExistingPr {
     $script:PrNumber = ''
     $script:PrUrl    = ''
+    $script:PrIsDraft = $false
     if ($script:CapGh -ne 1) { return }
 
     # @tsv, not a hand-built "\(.a)`t\(.b)" string: inside single quotes PowerShell does
     # not interpret backtick escapes, so the tab would reach jq as a literal backtick-t
     # and the whole expression would fail - leaving the script about to open a duplicate
     # pull request.
-    $existing = @(Invoke-Quiet { gh pr view $script:BranchName --json number,state,url,author --jq '[.number,.state,.url,.author.login]|@tsv' 2>$null })
+    $existing = @(Invoke-Quiet { gh pr view $script:BranchName --json 'number,state,url,isDraft,author' --jq '[.number,.state,.url,(.isDraft|tostring),.author.login]|@tsv' 2>$null })
     if ($LASTEXITCODE -ne 0 -or $existing.Count -eq 0 -or -not $existing[0]) { return }
 
     $stageSection = $script:CurSection
     $script:CurSection = 4
     $parts  = "$($existing[0])" -split "`t"
-    $author = if ($parts.Count -gt 3) { $parts[3] } else { '' }
+    $author = if ($parts.Count -gt 4) { $parts[4] } else { '' }
     $script:PrNumber = $parts[0]
     $script:PrUrl    = $parts[2]
+    $script:PrIsDraft = ($parts.Count -gt 3 -and $parts[3] -ceq 'true')
 
     if ($parts[1] -ceq 'MERGED') {
         Stop-Now 'a pull request already exists for this branch and its state is MERGED' @(
@@ -1858,6 +1915,17 @@ function New-PullRequest {
             Write-Fine 'a real run pushes the branch and refreshes its body'
         } else {
             Write-Good "pull request #$($script:PrNumber) already open - pushed the update and refreshed its body"
+        }
+        # claim.* opens a draft with the claim, and this stage is where its work is finished.
+        # Read-ExistingPr has just checked that the pull request is yours.
+        if ($script:PrIsDraft -and -not $Draft) {
+            $rc = Invoke-Mutating 'gh' @('pr', 'ready', $script:PrNumber)
+            if ($rc -ne 0) {
+                Stop-Now "gh pr ready failed for pull request #$($script:PrNumber)" @(
+                    'the branch is pushed and the body is refreshed, and the pull request is still a draft,',
+                    'which -Merge refuses. Act on what gh printed above, then re-run this stage')
+            }
+            if (-not $DryRun) { Write-Good "pull request #$($script:PrNumber) is no longer a draft" }
         }
         Write-Plain $script:PrUrl
         return

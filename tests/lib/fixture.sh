@@ -46,7 +46,7 @@ get_var() { cat "$BOX/vars/$1" 2>/dev/null || true; }
 # the same treatment from $BOX/env.
 fx_isolate() {
   local v
-  for v in $(env | sed -nE 's/^((CLAUDE|GIT_|GH_)[A-Z_]*)=.*/\1/p'); do unset "$v"; done
+  for v in $(env | sed -nE 's/^((CLAUDE|GIT_|GH_|AGW_)[A-Z_]*)=.*/\1/p'); do unset "$v"; done
   while IFS= read -r v; do
     [ -n "$v" ] && export "${v?}"
   done < "$BOX/env"
@@ -194,6 +194,8 @@ fx_snapshot() {
       git hash-object --no-filters -- "$wt/$f"
     done
   done
+  echo '# claimants'
+  find "$clone/.git" -name agw-claimant | sort | while IFS= read -r f; do echo "$f $(cat "$f")"; done
   echo '# configuration'
   git -C "$clone" config --local --list
   echo '# GitHub'
