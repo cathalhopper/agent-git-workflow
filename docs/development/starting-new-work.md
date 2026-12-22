@@ -31,7 +31,7 @@
 
 **What it deliberately will not do.** It compares paths and prints what every claim says. Whether two claims are the same work under different names is §2's judgement, and stays yours. **It has no override flag**, for the reason [`finishing-work.md`](finishing-work.md) §0 gives.
 
-**Run §1 to §4 by hand only when the script cannot run** — it does not start, or it ends on an error of its own because of the machine it is on, and prints no `Stop:` line. After a `Stop:`, never perform the same operation by hand: report the stop and wait. The exit code is 0 where the report ran or the work is claimed, 1 for a stop, 2 for a usage error, and 3 where the work is claimed and the draft pull request is left for you to open.
+**Run §1 to §4 by hand only when the script cannot run** — it does not start, or it ends on an error of its own because of the machine it is on, and prints no `Stop:` line. After a `Stop:`, never perform the same operation by hand: report the stop and wait. The exit code is 0 where the report ran or the work is claimed, 1 for a stop, 2 for a usage error, and 3 where the work is claimed and the draft pull request is left for you to open. A flag is spelled in full: an abbreviation, an unknown flag, a word that belongs to no flag and a flag left without its value are usage errors.
 
 ---
 

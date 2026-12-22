@@ -165,6 +165,10 @@ claim-bad-name            | live | cloned                       | claim --claim 
 claim-bad-type            | live | cloned                       | claim --claim feature/limits --scope "Limits." --touches "src/*" --split no | 2 | same | | does not start with a type |
 claim-bad-base            | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no --base release | 2 | same | | release is not a base for feat/ branches |
 claim-prose-touches       | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "the api layer" --split no | 2 | same | | not a path or a glob: the api layer |
+claim-help                | live | cloned                       | claim -h | 0 | same | | WHAT THE BARE RUN GUARANTEES |
+claim-scope-flag-as-value | live | cloned                       | claim --claim {BRANCH} --touches "src/*" --split no --scope --dry-run | 2 | same | | cope needs a value |
+claim-split-flag-as-value | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split --dry-run | 2 | same | | plit needs a value |
+claim-abbreviated         | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no --dry | 2 | same | | unknown argument: - |
 claim-without-scope       | live | cloned                       | claim --claim {BRANCH} --touches "src/*" --split no | 2 | same | | <one or two sentences, on one line> |
 claim-unknown-flag        | live | cloned                       | claim --nope | 2 | same | | unknown argument: |
 claim-stray-word          | live | cloned                       | claim {BRANCH} | 2 | same | | unknown argument: feat/api-rate-limiting |

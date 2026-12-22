@@ -58,6 +58,12 @@ Describe 'a command typed at a prompt' -Skip:$skipTyped {
         @{ Typed = './scripts/finish.ps1 -Dry'; Code = 2; Says = 'unknown argument: -Dry' }
         @{ Typed = './scripts/finish.ps1 -Pr -Testing'; Code = 2; Says = '-Testing needs a value' }
         @{ Typed = './scripts/finish.ps1 stray'; Code = 2; Says = 'unknown argument: stray' }
+        @{ Typed = './scripts/claim.ps1 -Claim 0123456 -Scope a -Touches b -Split no'; Code = 2; Says = '0123456' }
+        @{ Typed = '$with = @{ Claim = ''bad..name'' }; ./scripts/claim.ps1 @with'; Code = 2; Says = 'not a valid branch name: bad..name' }
+        @{ Typed = './scripts/claim.ps1 -DraftPr:$false -DryRun:$false'; Code = 0; Says = 'live claim(s)' }
+        @{ Typed = './scripts/claim.ps1 -DraftPr:$true'; Code = 2; Says = 'only -DryRun means anything' }
+        @{ Typed = './scripts/claim.ps1 -Claim feat/x -Scope -DryRun'; Code = 2; Says = '-Scope needs a value' }
+        @{ Typed = '(Get-Help ./scripts/claim.ps1).Synopsis; $LASTEXITCODE = 0'; Code = 0; Says = 'Reports what is already claimed' }
         @{ Typed = '(Get-Help ./scripts/finish.ps1).Synopsis; $LASTEXITCODE = 0'; Code = 0; Says = 'Takes a finished branch' }
     ) {
         $box = (Join-Path $script:Suite "$([guid]::NewGuid().ToString('N'))/the box") -replace '\\', '/'
