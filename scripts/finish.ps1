@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+
 <#
 .SYNOPSIS
     Takes a finished branch from "the code works" to "squash-merged and cleaned up".
@@ -77,60 +78,52 @@
       2  usage error
       3  not yet, retryable - checks still running, or the pull request is behind
 
-.PARAMETER Pr
-    Sections 3 and 4. Brings the branch up to date with its base, pushes, and opens the
-    pull request. Requires -Testing.
+    FLAGS
+    Each is spelled in full, in any case. Anything else is a usage error.
 
-.PARAMETER Merge
-    Sections 5 and 6. Verifies the pull request is yours, green and unchanged since you
-    read it, squash-merges it, then cleans up the branch and worktree.
-
-.PARAMETER Cleanup
-    Section 6 only. The recovery path when a merge already happened but cleanup did not.
-
-.PARAMETER DryRun
-    Print every command that would change something, and run none of them. The fetch
-    still happens, because every answer depends on it.
-
-.PARAMETER Testing
-    What you actually ran, verbatim, for the Testing line of the pull request body.
-    Required by -Pr: this script cannot know it and will not invent it.
-
-.PARAMETER Notes
-    Anything a reader would otherwise have to reconstruct - deliberate omissions,
-    follow-up work, decisions that could reasonably have gone the other way.
-
-.PARAMETER Base
-    The branch this work merges into. Resolved automatically from workflow.conf; pass it
-    when the automatic answer is refused as ambiguous, or to target an alternate base
-    explicitly.
-
-.PARAMETER Scope
-    Overrides the Scope line normally read from the claim commit.
-
-.PARAMETER Title
-    Overrides the pull request title normally built from the branch type and the claim.
-
-.PARAMETER Draft
-    Open the pull request as a draft: visible, but not landable.
-
-.PARAMETER Declare
-    Comma-separated names, each one a declaration a project scan asked for on this run.
-    A name no scan asked for is a usage error. What you declare is written into the pull
-    request body where a reviewer sees it. There is deliberately no value meaning
-    "unintended, proceed anyway".
-
-.PARAMETER Acknowledge
-    Comma-separated paths, which may only name files this run actually flagged, and
-    secret:<path>:<line> for an added line it flagged. What you acknowledge is written into
-    the pull request body where a reviewer sees it.
-
-.PARAMETER Branch
-    The branch to clean up, when -Cleanup runs from somewhere else.
-
-.PARAMETER Sha
-    The squashed commit, for -Cleanup. Optional: it is checked and reported, and never
-    taken as proof that the branch landed.
+      -Pr
+          Sections 3 and 4. Brings the branch up to date with its base, pushes, and opens the
+          pull request. Requires -Testing.
+      -Merge
+          Sections 5 and 6. Verifies the pull request is yours, green and unchanged since you
+          read it, squash-merges it, then cleans up the branch and worktree.
+      -Cleanup
+          Section 6 only. The recovery path when a merge already happened but cleanup did not.
+      -DryRun
+          Print every command that would change something, and run none of them. The fetch
+          still happens, because every answer depends on it.
+      -Testing
+          What you actually ran, verbatim, for the Testing line of the pull request body.
+          Required by -Pr: this script cannot know it and will not invent it.
+      -Notes
+          Anything a reader would otherwise have to reconstruct - deliberate omissions,
+          follow-up work, decisions that could reasonably have gone the other way.
+      -Base
+          The branch this work merges into. Resolved automatically from workflow.conf; pass it
+          when the automatic answer is refused as ambiguous, or to target an alternate base
+          explicitly.
+      -Scope
+          Overrides the Scope line normally read from the claim commit.
+      -Title
+          Overrides the pull request title normally built from the branch type and the claim.
+      -Draft
+          Open the pull request as a draft: visible, but not landable.
+      -Declare
+          Comma-separated names, each one a declaration a project scan asked for on this run.
+          A name no scan asked for is a usage error. What you declare is written into the pull
+          request body where a reviewer sees it. There is deliberately no value meaning
+          "unintended, proceed anyway".
+      -Acknowledge
+          Comma-separated paths, which may only name files this run actually flagged, and
+          secret:<path>:<line> for an added line it flagged. What you acknowledge is written into
+          the pull request body where a reviewer sees it.
+      -Branch
+          The branch to clean up, when -Cleanup runs from somewhere else.
+      -Sha
+          The squashed commit, for -Cleanup. Optional: it is checked and reported, and never
+          taken as proof that the branch landed.
+      -h
+          Print this and exit.
 
 .EXAMPLE
     .\scripts\finish.ps1
@@ -147,23 +140,11 @@
 .LINK
     docs/development/finishing-work.md
 #>
-[CmdletBinding()]
-param(
-    [switch]$Pr,
-    [switch]$Merge,
-    [switch]$Cleanup,
-    [switch]$DryRun,
-    [switch]$Draft,
-    [string]$Testing = '',
-    [string]$Notes = '',
-    [string]$Base = '',
-    [string]$Scope = '',
-    [string]$Title = '',
-    [string]$Declare = '',
-    [string]$Acknowledge = '',
-    [string]$Branch = '',
-    [string]$Sha = ''
-)
+
+# There is no param block. PowerShell binds one before the first line here runs: it exits 1
+# on an unknown flag, takes -Dry for -DryRun, and gives a stray word to the first string
+# parameter. The flags are read by exact name under "arguments", as in the bash twin.
+$script:Given = $args
 
 Set-StrictMode -Version Latest
 
@@ -192,18 +173,105 @@ function Write-Err {
     else { [Console]::Error.WriteLine($Text) }
 }
 
-$stages = @()
-if ($Pr)      { $stages += 'pr' }
-if ($Merge)   { $stages += 'merge' }
-if ($Cleanup) { $stages += 'cleanup' }
+$script:Stage = 'report'
+$script:StageSet = $false
+$DryRun       = $false
+$Draft        = $false
+$Testing      = ''
+$Notes        = ''
+$Base         = ''
+$Scope        = ''
+$Title        = ''
+$Declare      = ''
+$Acknowledge  = ''
+$Branch       = ''
+$Sha          = ''
+$script:At    = 0   # the argument being read, an index into $script:Given
 
-if ($stages.Count -gt 1) {
-    Write-Err 'two stage flags given: only one of -Pr, -Merge, -Cleanup per run' -ForegroundColor Red
-    Write-Err 'each stage does one thing, so that what a run will do is knowable before it runs'
-    exit 2
+function Write-Usage {
+    Write-Err 'usage: .\scripts\finish.ps1 [-Pr -Testing <text> | -Merge | -Cleanup] [-DryRun] [options]'
+    Write-Err "       run '.\scripts\finish.ps1 -h' for the full list"
 }
 
-$script:Stage = if ($stages.Count -eq 1) { $stages[0] } else { 'report' }
+# The argument at $Index as the flag it may be, without the colon that -Name:value and a
+# splatted hashtable leave on it. Cast from the array itself: a number typed at a prompt
+# keeps its text that way, and 12e4567 stays a commit.
+function Get-Word {
+    param([int]$Index)
+    return ([string]$script:Given[$Index]) -creplace '\A(-[A-Za-z]+):\z', '$1'
+}
+
+# A flag is on unless it was given a value of its own, as in -DryRun:$false.
+function Read-Switch {
+    $next = $script:At + 1
+    if ($next -ge $script:Given.Count) { return $true }
+    if ($script:Given[$next] -isnot [bool] -and $script:Given[$next] -isnot [switch]) { return $true }
+    $script:At = $next
+    return [bool]$script:Given[$next]
+}
+
+# The value after the flag at $script:At. Another flag there is a value left out: taken as
+# text, it would turn -Testing -DryRun into a run that pushes.
+function Read-Value {
+    $flag = Get-Word $script:At
+    $script:At++
+    if ($script:At -ge $script:Given.Count -or $script:FlagNames -contains (Get-Word $script:At)) {
+        Write-Err "$flag needs a value"
+        exit 2
+    }
+    if ($script:Given[$script:At] -is [array]) {
+        Write-Err "$flag takes one value: put quotes round it"
+        exit 2
+    }
+    return [string]$script:Given[$script:At]
+}
+
+function Set-Stage {
+    param([string]$Name)
+    if (-not (Read-Switch)) { return }
+    if ($script:StageSet) {
+        Write-Err 'two stage flags given: only one of -Pr, -Merge, -Cleanup per run' -ForegroundColor Red
+        Write-Err 'each stage does one thing, so that what a run will do is knowable before it runs'
+        exit 2
+    }
+    $script:Stage = $Name
+    $script:StageSet = $true
+}
+
+$script:FlagNames = @('-Pr', '-Merge', '-Cleanup', '-DryRun', '-Draft', '-Testing', '-Notes', '-Base',
+    '-Scope', '-Title', '-Declare', '-Acknowledge', '-Branch', '-Sha', '-h', '-Help', '-?')
+
+for (; $script:At -lt $script:Given.Count; $script:At++) {
+    $word = Get-Word $script:At
+    switch ($word) {
+        '-Pr'          { Set-Stage 'pr' }
+        '-Merge'       { Set-Stage 'merge' }
+        '-Cleanup'     { Set-Stage 'cleanup' }
+        '-DryRun'      { $DryRun = Read-Switch }
+        '-Draft'       { $Draft = Read-Switch }
+        '-Testing'     { $Testing = Read-Value }
+        '-Notes'       { $Notes = Read-Value }
+        '-Base'        { $Base = Read-Value }
+        '-Scope'       { $Scope = Read-Value }
+        '-Title'       { $Title = Read-Value }
+        '-Declare'     { $Declare = Read-Value }
+        '-Acknowledge' { $Acknowledge = Read-Value }
+        '-Branch'      { $Branch = Read-Value }
+        '-Sha'         { $Sha = Read-Value }
+        { $_ -in '-h', '-Help', '-?' } {
+            # The help block at the top of this file, without its delimiters.
+            $text = [System.IO.File]::ReadAllText($PSCommandPath)
+            $from = $text.IndexOf('<#') + 2
+            Write-Host $text.Substring($from, $text.IndexOf('#>') - $from).Trim()
+            exit 0
+        }
+        default {
+            Write-Err "unknown argument: $word"
+            Write-Usage
+            exit 2
+        }
+    }
+}
 
 # --------------------------------------------------------------------------- output
 

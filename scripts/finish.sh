@@ -112,9 +112,17 @@ set_stage() {
   STAGE_SET=1
 }
 
+# $1 is the flag name, $2 the count of remaining arguments including the flag, and $3 the
+# argument after it. Another flag there is a value left out: taken as text, it would turn
+# --testing --dry-run into a run that pushes.
 need_value() {
-  # $1 is the flag name, $2 is the count of remaining arguments including the flag.
-  if [ "$2" -lt 2 ]; then
+  local missing=0
+  [ "$2" -ge 2 ] || missing=1
+  case "${3:-}" in
+    --pr|--merge|--cleanup|--dry-run|--draft|--testing|--notes|--base|--scope|--title) missing=1 ;;
+    --declare|--acknowledge|--branch|--sha|-h|--help) missing=1 ;;
+  esac
+  if [ "$missing" -eq 1 ]; then
     echo "$1 needs a value" >&2
     exit 2
   fi
@@ -127,15 +135,15 @@ while [ $# -gt 0 ]; do
     --cleanup)     set_stage cleanup ;;
     --dry-run)     DRYRUN=1 ;;
     --draft)       DRAFT=1 ;;
-    --testing)     need_value "$1" $#; TESTING="$2"; shift ;;
-    --notes)       need_value "$1" $#; NOTES="$2"; shift ;;
-    --base)        need_value "$1" $#; BASE_ARG="$2"; shift ;;
-    --scope)       need_value "$1" $#; SCOPE_ARG="$2"; shift ;;
-    --title)       need_value "$1" $#; TITLE_ARG="$2"; shift ;;
-    --declare)     need_value "$1" $#; DECLARE="$2"; shift ;;
-    --acknowledge) need_value "$1" $#; ACK="$2"; shift ;;
-    --branch)      need_value "$1" $#; BRANCH_ARG="$2"; shift ;;
-    --sha)         need_value "$1" $#; SHA_ARG="$2"; shift ;;
+    --testing)     need_value "$1" $# "${2:-}"; TESTING="$2"; shift ;;
+    --notes)       need_value "$1" $# "${2:-}"; NOTES="$2"; shift ;;
+    --base)        need_value "$1" $# "${2:-}"; BASE_ARG="$2"; shift ;;
+    --scope)       need_value "$1" $# "${2:-}"; SCOPE_ARG="$2"; shift ;;
+    --title)       need_value "$1" $# "${2:-}"; TITLE_ARG="$2"; shift ;;
+    --declare)     need_value "$1" $# "${2:-}"; DECLARE="$2"; shift ;;
+    --acknowledge) need_value "$1" $# "${2:-}"; ACK="$2"; shift ;;
+    --branch)      need_value "$1" $# "${2:-}"; BRANCH_ARG="$2"; shift ;;
+    --sha)         need_value "$1" $# "${2:-}"; SHA_ARG="$2"; shift ;;
     -h|--help)
       # Print the header comment block: every comment line after the shebang, up to the
       # first line that is not a comment. No line numbers to drift.

@@ -293,13 +293,22 @@ step 'finish scripts: no override flag'
 # Permission systems match on command prefixes: once --merge is approved, --merge --force
 # is approved with it. The header of scripts/finish.sh says why there must be no such flag.
 overrides=''
-if hits=$(grep -nE '^[[:space:]]*--(force|yes|skip-checks)\)' scripts/finish.sh); then
+if hits=$(grep -nE '^[[:space:]]*([^[:space:]]*\|)?--(force|yes|skip-checks)[|)]' scripts/finish.sh); then
   overrides="${overrides}${overrides:+
 }$(printf '%s' "$hits" | sed 's/^/     scripts\/finish.sh:/')"
 fi
-if hits=$(grep -niE '^[[:space:]]*\[switch\]\$(Force|Yes|SkipChecks)' scripts/finish.ps1); then
+# finish.ps1 reads its flags in a switch, one quoted label each. A param block there would
+# bring back PowerShell's own binding, which takes -Dry for -DryRun.
+if hits=$(grep -niE "^[[:space:]]*'-(force|yes|skip-?checks)'|^[[:space:]]*(\[[a-z]+\] *)*\\\$(script:)?(force|yes|skipchecks)([^[:alnum:]_]|\$)|^(\[cmdletbinding|param *\()" scripts/finish.ps1); then
   overrides="${overrides}${overrides:+
 }$(printf '%s' "$hits" | sed 's/^/     scripts\/finish.ps1:/')"
+fi
+# Both patterns read a shape. Where a flag that is there cannot be found by it, neither
+# could one that must not be.
+if ! grep -E '^[[:space:]]*--dry-run\)' scripts/finish.sh >/dev/null ||
+   ! grep -E "^[[:space:]]*'-DryRun' " scripts/finish.ps1 >/dev/null; then
+  overrides="${overrides}${overrides:+
+}     the flags are not written in the shape this check reads"
 fi
 if [ -n "$overrides" ]; then
   printf '%s\n' "$overrides"
