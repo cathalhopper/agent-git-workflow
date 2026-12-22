@@ -269,9 +269,9 @@ fi
 
 step 'claim and finish scripts: forbidden operations'
 # The headers of scripts/claim.sh and scripts/finish.sh name the operations that must never
-# run from them, and list every command in them that changes state. A message that tells a person not to
-# rebase is not a rebase, so the audit reads what executes: comments and quoted strings
-# are removed first. Remove-Item -Force is not git --force, so the patterns name git's.
+# run from them, and list every command in them that changes state. A message that tells a
+# person not to rebase is not a rebase, so the audit reads what executes: comments and quoted
+# strings are removed first. Remove-Item -Force is not git --force, so the patterns name git's.
 offenders=''
 for f in scripts/claim.sh scripts/claim.ps1 scripts/finish.sh scripts/finish.ps1; do
   while IFS= read -r n; do
@@ -298,7 +298,7 @@ for f in claim finish; do
     overrides="${overrides}${overrides:+
 }$(printf '%s' "$hits" | sed "s/^/     scripts\/$f.sh:/")"
   fi
-  if hits=$(grep -niE '^[[:space:]]*\[switch\]\$(Force|Yes|SkipChecks)' "scripts/$f.ps1"); then
+  if hits=$(grep -niE '^[[:space:]]*(\[switch\]\$(Force|Yes|SkipChecks)|'"'-(Force|Yes|SkipChecks)')"'' "scripts/$f.ps1"); then
     overrides="${overrides}${overrides:+
 }$(printf '%s' "$hits" | sed "s/^/     scripts\/$f.ps1:/")"
   fi

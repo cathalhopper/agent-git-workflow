@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+
 <#
 .SYNOPSIS
     Reports what is already claimed on origin, and claims new work.
@@ -44,39 +45,27 @@
     The help of finish.ps1 says why. -Acknowledge is not one: it names only branches this
     run flagged, and the claim commit records it.
 
+    OPTIONS
+      -Claim <type/name>         the branch to claim. Needs -Scope, -Touches and -Split
+      -Scope <text>              one or two sentences saying what the work is, on one line
+      -Touches <globs>           the paths or globs the work changes, comma-separated
+      -Split <yes|no>            whether a slice of the work can be handed to somebody else
+      -Subject <text>            the claim commit's subject. Built from the name otherwise
+      -Base <branch>             an alternate base from workflow.conf, instead of the default
+      -Acknowledge <branch,...>  claims this run flagged that the user has decided on. A name
+                                 this run did not flag is a usage error
+      -DraftPr                   open a draft pull request holding the claim
+      -DryRun                    print the commands without running them
+
+    They are read from $args rather than declared: PowerShell refuses a declared parameter
+    with no value before the script runs, with the exit code of a stop. For that reason
+    their names are written out in full.
+
     EXIT CODES
       0  the report ran, or the work is claimed
       1  stop. The message says what this run already did
       2  usage error
       3  claimed, and the draft pull request is left for you to open
-
-.PARAMETER Claim
-    The branch to claim, as <type>/<name>. Needs -Scope, -Touches and -Split.
-
-.PARAMETER Scope
-    One or two sentences saying what the work is, on one line.
-
-.PARAMETER Touches
-    The paths or globs the work will change, comma-separated.
-
-.PARAMETER Split
-    yes or no: whether a slice of the work can be handed to somebody else.
-
-.PARAMETER Subject
-    The claim commit's subject. Built from the branch name otherwise.
-
-.PARAMETER Base
-    An alternate base from workflow.conf, instead of the default.
-
-.PARAMETER Acknowledge
-    Comma-separated claims this run flagged that the user has decided on. A name this run
-    did not flag is a usage error.
-
-.PARAMETER DraftPr
-    Open a draft pull request holding the claim.
-
-.PARAMETER DryRun
-    Print the commands without running them.
 
 .EXAMPLE
     .\scripts\claim.ps1
@@ -87,26 +76,11 @@
 .LINK
     docs/development/starting-new-work.md
 #>
-[CmdletBinding()]
-param(
-    [string]$Claim = '',
-    [string]$Scope = '',
-    [string[]]$Touches = @(),   # an array, because an unquoted a,b arrives as one
-    [string]$Split = '',
-    [string]$Subject = '',
-    [string]$Base = '',
-    [string[]]$Acknowledge = @(),
-    [switch]$DraftPr,
-    [switch]$DryRun
-)
-
 Set-StrictMode -Version Latest
 
 # A cmdlet that fails stops the script, as set -e does in the bash twin. Native commands are
 # judged by $LASTEXITCODE.
 $ErrorActionPreference = 'Stop'
-
-# --------------------------------------------------------------------------- output
 
 # Stops and usage errors go to stderr, as they do in the bash twin.
 function Write-Err {
@@ -123,6 +97,44 @@ function Stop-Usage {
     foreach ($l in $Lines) { Write-Err $l }
     exit 2
 }
+
+# --------------------------------------------------------------------------- arguments
+
+$Claim = ''; $Scope = ''; $Touches = ''; $Split = ''; $Subject = ''; $Base = ''; $Acknowledge = ''
+$DraftPr = $false
+$DryRun  = $false
+$script:ClaimFlags = $false   # whether an option was given that only means something with -Claim
+
+for ($i = 0; $i -lt $args.Count; $i++) {
+    $flag = "$($args[$i])"
+    $value = ''
+    if ($flag -in @('-Claim', '-Scope', '-Touches', '-Split', '-Subject', '-Base', '-Acknowledge')) {
+        $i++
+        # An unquoted a,b arrives as an array.
+        if ($i -lt $args.Count) { $value = @($args[$i]) -join ',' }
+        if (-not $value) { Stop-Usage "$flag needs a value" }
+    }
+    if ($flag -notin @('-Claim', '-DryRun')) { $script:ClaimFlags = $true }
+    switch ($flag) {
+        '-Claim'       { $Claim = $value }
+        '-Scope'       { $Scope = $value }
+        '-Touches'     { $Touches = $value }
+        '-Split'       { $Split = $value }
+        '-Subject'     { $Subject = $value }
+        '-Base'        { $Base = $value }
+        '-Acknowledge' { $Acknowledge = $value }
+        '-DraftPr'     { $DraftPr = $true }
+        '-DryRun'      { $DryRun = $true }
+        default {
+            Stop-Usage @(
+                "unknown argument: $flag",
+                'usage: .\scripts\claim.ps1 [-Claim <type/name> -Scope <text> -Touches <globs> -Split <yes|no>] [options]',
+                "       run 'Get-Help .\scripts\claim.ps1 -Full' for the full list")
+        }
+    }
+}
+
+# --------------------------------------------------------------------------- output
 
 function Write-Head {
     param([string]$Text)
@@ -884,12 +896,8 @@ $script:AckOk       = @()
 
 # What can be refused from the command line alone, before anything is read or fetched.
 function Test-Request {
-    $given = $script:Given
-    foreach ($p in @('Claim', 'Scope', 'Touches', 'Split', 'Subject', 'Base', 'Acknowledge')) {
-        if ($given.ContainsKey($p) -and -not ($given[$p] -join ',')) { Stop-Usage "-$p needs a value" }
-    }
     if (-not $Claim) {
-        if (@($given.Keys | Where-Object { $_ -in @('Scope', 'Touches', 'Split', 'Subject', 'Base', 'Acknowledge', 'DraftPr') }).Count -gt 0) {
+        if ($script:ClaimFlags) {
             Stop-Usage 'only -DryRun means anything without -Claim <type/name>'
         }
         return
@@ -910,7 +918,7 @@ function Test-Request {
     }
 
     if (-not (Test-OneLine $Scope)) { Stop-Usage '-Claim needs -Scope "<one or two sentences, on one line>"' }
-    $script:TouchesText = $Touches -join ','
+    $script:TouchesText = $Touches
     if (-not (Test-OneLine $script:TouchesText)) { Stop-Usage '-Claim needs -Touches "<paths or globs, comma-separated>"' }
     foreach ($t in @(Get-ConfigItems $script:TouchesText)) {
         if ($t.Contains(' ') -and $t -cnotmatch '[/.*]') {
@@ -997,7 +1005,7 @@ function Test-LiveClaims {
         $flagged += $b.Name
     }
 
-    foreach ($given in @(Get-ConfigItems ($Acknowledge -join ','))) {
+    foreach ($given in @(Get-ConfigItems $Acknowledge)) {
         $item = $given -creplace '\Aorigin/', ''
         if ($flagged -ccontains $item) { $script:AckOk += $item; continue }
         Write-Err "-Acknowledge names a branch this run did not flag: $item"
@@ -1335,8 +1343,6 @@ function Write-ClaimReport {
 }
 
 # --------------------------------------------------------------------------- main
-
-$script:Given = $PSBoundParameters
 
 Push-Location
 try {

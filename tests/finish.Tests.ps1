@@ -1,4 +1,4 @@
-# Every row of tests/scenarios.txt, through scripts/finish.ps1.
+# Every row of tests/scenarios.txt, through scripts/finish.ps1 or scripts/claim.ps1.
 #
 #   $env:TEST_POWERSHELL   the PowerShell the script runs under. Default: the one running this
 #   $env:TEST_KEEP         set it to keep the boxes, and print where they are
@@ -23,7 +23,7 @@ AfterAll {
     if (-not $env:TEST_KEEP) { Remove-Item -Recurse -Force -LiteralPath $script:Suite }
 }
 
-Describe 'finish.ps1' {
+Describe 'finish.ps1 and claim.ps1' {
     It '<Status>: <Id>' -ForEach $script:Scenarios {
         $result = Invoke-Scenario $Id
         if ($Status -eq 'live') {

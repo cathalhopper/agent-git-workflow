@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 #
-# Every row of tests/scenarios.txt, through scripts/finish.sh.
+# Every row of tests/scenarios.txt, through scripts/finish.sh or scripts/claim.sh.
 #
 #   TEST_BASH   the bash the scripts run under, e.g. /bin/bash for macOS's 3.2. Default: bash
 #   TEST_KEEP   set it to keep the boxes, and print where they are
@@ -23,7 +23,7 @@ run_step() {
     set --
     while IFS= read -r a; do set -- "$@" "$a"; done < "$box/args"
     cd "$(cat "$box/cwd")" || exit 99
-    "$TEST_BASH" ./scripts/finish.sh "$@" > "$box/out" 2> "$box/err" < /dev/null
+    "$TEST_BASH" "./scripts/$(cat "$box/script").sh" "$@" > "$box/out" 2> "$box/err" < /dev/null
   ) || rc=$?
   "$TEST_BASH" "$SCENARIO" judge "$id" "$step" "$box" "$rc"
 }
