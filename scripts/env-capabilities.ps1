@@ -70,13 +70,45 @@ function Get-EnvPlatform {
 
 $EnvPlatform = Get-EnvPlatform
 
-# The host part of a remote URL: https://host/..., ssh://user@host:port/..., user@host:path.
-# Empty for a local path, which no gh can open a pull request against.
+# The host part of a remote URL, in lower case: https://host/..., ssh://user@host:port/...,
+# [user@]host:path. Empty for a local path, a drive letter included, which no gh can open a
+# pull request against, and for a host starting with a dash, which a command it is handed to
+# reads as an option.
 function Get-HostOf {
     param([string]$Url)
-    if ($Url -match '^[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)') { return $Matches[1] }
-    if ($Url -match '^[^@/\\]+@([^:/\\]+):') { return $Matches[1] }
-    return ''
+    $found = ''
+    if ($Url -match '^[^:]*://(?:[^/]*@)?([^/:@]+)') { $found = $Matches[1] }
+    elseif ($Url -match '^[^:]*://' -or $Url -match '::') { $found = '' }
+    elseif ($Url -match '^([^:/\\]{2,}):') { $found = $Matches[1] -replace '^.*@', '' }
+    if ($found.StartsWith('-')) { return '' }
+    return $found.ToLowerInvariant()
+}
+
+# True when git reaches the remote URL over SSH, where the host may be an alias.
+function Test-SshUrl {
+    param([string]$Url)
+    if ($Url -match '^(ssh|git\+ssh|ssh\+git)://') { return $true }
+    if ($Url -match '://') { return $false }
+    return [bool](Get-HostOf $Url)
+}
+
+# The host name SSH connects to for $Alias, which may be an alias from the user's SSH
+# config, as in git@github-work:owner/repo. gh knows hosts, not aliases. $Alias itself when
+# there is no ssh to ask. GitHub's SSH-over-443 host is the same site as github.com.
+function Get-SshHostname {
+    param([string]$Alias)
+    $name = ''
+    if ($Alias -and (Get-Command ssh -CommandType Application -ErrorAction SilentlyContinue)) {
+        $said = @(& { $ErrorActionPreference = 'Continue'; $null | ssh -G $Alias 2>$null })
+        if ($LASTEXITCODE -eq 0) {
+            foreach ($line in $said) {
+                if (-not $name -and "$line" -cmatch '^hostname\s+(\S+)') { $name = $Matches[1].ToLowerInvariant() }
+            }
+        }
+    }
+    if (-not $name -or $name.StartsWith('-')) { $name = $Alias }
+    if ($name -eq 'ssh.github.com') { $name = 'github.com' }
+    return $name
 }
 
 # Scoped to 'Continue': finish.ps1 dot-sources this under 'Stop', where Windows
@@ -85,6 +117,7 @@ $EnvOriginUrl = & { $ErrorActionPreference = 'Continue'; git remote get-url orig
 if ($LASTEXITCODE -ne 0 -or -not $EnvOriginUrl) { $EnvOriginUrl = '' }
 $EnvOriginUrl  = [string]($EnvOriginUrl | Select-Object -First 1)
 $EnvOriginHost = Get-HostOf $EnvOriginUrl
+if (Test-SshUrl $EnvOriginUrl) { $EnvOriginHost = Get-SshHostname $EnvOriginHost }
 
 # The only capability established by trying the tool rather than by inference.
 #

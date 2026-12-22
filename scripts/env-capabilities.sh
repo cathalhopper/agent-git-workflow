@@ -70,19 +70,58 @@ env_cap_platform() {
 
 ENV_PLATFORM=$(env_cap_platform)
 
-# The host part of a remote URL: https://host/..., ssh://user@host:port/..., user@host:path.
-# Empty for a local path, which no gh can open a pull request against.
+# The host part of a remote URL, in lower case: https://host/..., ssh://user@host:port/...,
+# [user@]host:path. Empty for a local path, a drive letter included, which no gh can open a
+# pull request against, and for a host starting with a dash, which a command it is handed to
+# reads as an option.
 env_cap_host_of() {
-  local url="$1"
+  local url="$1" host=''
   case "$url" in
-    *://*) url="${url#*://}"; url="${url#*@}"; printf '%s' "${url%%[/:]*}" ;;
-    *@*:*) url="${url#*@}"; printf '%s' "${url%%:*}" ;;
-    *)     printf '' ;;
+    *://*) host="${url#*://}"; host="${host%%/*}"; host="${host##*@}"; host="${host%%:*}" ;;
+    *::*)  : ;;
+    *:*)
+      host="${url%%:*}"
+      case "$host" in
+        */*|*\\*|?) host='' ;;
+        *)          host="${host##*@}" ;;
+      esac ;;
   esac
+  case "$host" in
+    -*) : ;;
+    *)  printf '%s' "$host" | tr '[:upper:]' '[:lower:]' ;;
+  esac
+}
+
+# True when git reaches the remote URL $1 over SSH, where the host may be an alias.
+env_cap_is_ssh_url() {
+  case "$1" in
+    ssh://*|git+ssh://*|ssh+git://*) return 0 ;;
+    *://*)                           return 1 ;;
+  esac
+  [ -n "$(env_cap_host_of "$1")" ]
+}
+
+# The host name SSH connects to for $1, which may be an alias from the user's SSH config,
+# as in git@github-work:owner/repo. gh knows hosts, not aliases. $1 itself when there is no
+# ssh to ask. GitHub's SSH-over-443 host is the same site as github.com.
+env_cap_ssh_hostname() {
+  local host="$1" said='' name=''
+  if [ -n "$host" ] && env_cap_have ssh; then
+    # Gathered first and read to the end, so that ssh never writes to a closed pipe.
+    said=$(ssh -G "$host" 2>/dev/null </dev/null) || said=''
+    name=$(printf '%s\n' "$said" | awk '$1 == "hostname" && name == "" { name = $2 } END { print name }')
+    name=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')
+  fi
+  case "$name" in ''|-*) name="$host" ;; esac
+  [ "$name" != 'ssh.github.com' ] || name='github.com'
+  printf '%s' "$name"
 }
 
 ENV_ORIGIN_URL=$(git remote get-url origin 2>/dev/null || true)
 ENV_ORIGIN_HOST=$(env_cap_host_of "$ENV_ORIGIN_URL")
+if env_cap_is_ssh_url "$ENV_ORIGIN_URL"; then
+  ENV_ORIGIN_HOST=$(env_cap_ssh_hostname "$ENV_ORIGIN_HOST")
+fi
 
 # CAP_GH is the only capability established by trying the tool rather than by inference.
 # `gh auth status` is a network call; it is the same call preflight already made, so this
