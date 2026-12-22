@@ -2,7 +2,7 @@
 
 After reading this you can run the finish scripts against throwaway repositories in either shell, and add a scenario for a behaviour you changed.
 
-`scenarios.txt` is one table of setups, commands and expected outcomes. `finish.bats` runs every row through `scripts/finish.sh`, and `finish.Tests.ps1` runs the same rows through `scripts/finish.ps1`. A row that passes in both is the proof that the two halves behave identically there.
+`scenarios.txt` is one table of setups, commands and expected outcomes. `finish.bats` runs every row through `scripts/finish.sh`, and `finish.Tests.ps1` runs the same rows through `scripts/finish.ps1`. A row that passes in both is the proof that the two halves behave identically there. `finish.Tests.ps1` also types commands at a prompt, for the arguments a command line cannot pass.
 
 This directory belongs to this repository. It is not part of what `ADOPTING.md` copies.
 

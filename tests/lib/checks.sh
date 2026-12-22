@@ -95,3 +95,33 @@ check_lists_both_leftovers() {
 
 # The stop is on stderr, where a caller that captures stdout still sees it.
 check_stop_on_stderr() { tr -d '\r' < "$BOX/err" | grep '^Stop: ' > /dev/null || echo 'the Stop: line is not on stderr'; }
+
+# What the secret scan lists, once each and in order: --acknowledge entries first, then the
+# lines of the stop.
+listed_secrets() {
+  sed -n -e '/finding(s)/q' -e 's/^    \(secret:.*\)$/\1/p' "$BOX/said"
+  sed -n '/^ *Look at these lines yourself/,/^ *Remove the credential/s/^ *\(.*:[0-9][0-9]*\)$/\1/p' "$BOX/said"
+}
+lists_secrets() {
+  [ "$(listed_secrets | tr '\n' '|')" = "$1" ] || echo "listed $(listed_secrets | tr '\n' '|') and not $1"
+}
+check_lists_literals() {
+  lists_secrets 'secret:conf/é app.ini:1|secret:src/app.txt:1|secret:src/app.txt:3|secret:src/app.txt:4|secret:src/app.txt:5|'
+}
+check_lists_tokens() {
+  local n all='secret:src/keys.txt:11|.env:1|'
+  for n in 1 2 3 4 5 6 7 8 9 10; do all="${all}src/keys.txt:$n|"; done
+  lists_secrets "$all"
+}
+# The run never repeats what it matched.
+check_text_hidden() {
+  local text
+  for text in "$LITERAL" "$A36" 'a8f5f167f44f4964' 'ABCDEFGHIJKLMNOP'; do
+    ! grep -F -e "$text" "$BOX/said" > /dev/null || echo 'the output holds the matched text'
+  done
+}
+check_acknowledged_literals() {
+  jq -r '.prs[-1].body' "$BOX/gh.json" | tr -d '\r' > "$BOX/body"
+  grep -F 'secret:conf/é app.ini:1, secret:src/app.txt:1' "$BOX/body" > /dev/null || echo 'the body does not record the acknowledged lines'
+  ! grep -F -e "$LITERAL" "$BOX/body" > /dev/null || echo 'the body holds the matched text'
+}

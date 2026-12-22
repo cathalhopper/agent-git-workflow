@@ -42,3 +42,29 @@ Describe 'finish.ps1' {
         }
     }
 }
+
+# What a prompt can pass and a command line cannot: a splatted table, a value on a switch, an
+# array, and a number, which PowerShell parses before the script sees it.
+Describe 'finish.ps1 at a prompt' {
+    It '<Typed>' -ForEach @(
+        @{ Typed = '$with = @{ Cleanup = $true; Sha = "0123abc" }; ./scripts/finish.ps1 @with'; Code = 1; Says = 'is named 0123abc' }
+        @{ Typed = './scripts/finish.ps1 -Cleanup -Sha 0123456'; Code = 1; Says = 'is named 0123456' }
+        @{ Typed = './scripts/finish.ps1 -Cleanup -Sha:12e4567'; Code = 1; Says = 'is named 12e4567' }
+        @{ Typed = './scripts/finish.ps1 -Merge:$false -Cleanup -Sha 0123abc'; Code = 1; Says = 'is named 0123abc' }
+        @{ Typed = './scripts/finish.ps1 -Cleanup -Sha a,b'; Code = 2; Says = '-Sha takes one value' }
+        @{ Typed = './scripts/finish.ps1 -Force'; Code = 2; Says = 'unknown argument: -Force' }
+        @{ Typed = './scripts/finish.ps1 -Dry'; Code = 2; Says = 'unknown argument: -Dry' }
+        @{ Typed = './scripts/finish.ps1 -Pr -Testing'; Code = 2; Says = '-Testing needs a value' }
+        @{ Typed = './scripts/finish.ps1 stray'; Code = 2; Says = 'unknown argument: stray' }
+        @{ Typed = '(Get-Help ./scripts/finish.ps1).Synopsis; $LASTEXITCODE = 0'; Code = 0; Says = 'Takes a finished branch' }
+    ) {
+        $box = (Join-Path $script:Suite "$([guid]::NewGuid().ToString('N'))/the box") -replace '\\', '/'
+        New-Item -ItemType Directory -Path $box | Out-Null
+        $made = Invoke-Harness @('prepare', 'cleanup-unknown-sha', '1', $box, 'ps1')
+        if ($made.Code -ne 0) { throw $made.Text }
+        $got = Invoke-ScriptUnderTest $box $Typed
+        $said = [System.IO.File]::ReadAllText("$box/out") + [System.IO.File]::ReadAllText("$box/err")
+        $said | Should -BeLike "*$Says*"
+        $got | Should -Be $Code
+    }
+}
