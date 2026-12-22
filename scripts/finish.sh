@@ -1252,6 +1252,42 @@ probe_build_system() {
   return 0
 }
 
+# Where the branch stands against origin: how far behind its base it is, what
+# `git merge-tree` predicts a merge would conflict in, and which commits exist only here.
+# Findings, never stops, and only on the bare run: --pr merges the base in and pushes. The
+# prediction writes its result to the object store and touches no ref, index or file.
+scan_branch_state() {
+  local behind out rc=0 files unpushed
+  behind=$(git rev-list --count "HEAD..origin/$BASE")
+  if [ "$behind" -gt 0 ]; then
+    # 0 is a clean merge and 1 is a conflict. Anything else is no answer at all, which a
+    # git too old for --write-tree and histories with nothing in common both give.
+    out=$(git merge-tree --write-tree --name-only --no-messages HEAD "origin/$BASE" 2>"$ERR_FILE") || rc=$?
+    case "$rc" in
+      0) finding 'behind the base' "$behind behind origin/$BASE; merge-tree predicts no conflicts" ;;
+      1)
+        # The first line is the tree. Every line after it is a conflicted path.
+        files=$(printf '%s\n' "$out" | sed 1d | grep -v '^$' | paste -sd, - | sed 's/,/, /g' || true)
+        finding 'behind the base' \
+          "$behind behind origin/$BASE; merge-tree predicts conflicts in: ${files:-(git names no file)}" ;;
+      *)
+        finding 'behind the base' \
+          "$behind behind origin/$BASE; git merge-tree could not say whether it conflicts"
+        git_said | sed -n '1,3p' | while IFS= read -r line; do fine "                   $line"; done ;;
+    esac
+  fi
+
+  if git rev-parse --verify -q "refs/remotes/origin/$BRANCH" >/dev/null 2>&1; then
+    unpushed=$(git rev-list --count "refs/remotes/origin/$BRANCH..HEAD")
+    [ "$unpushed" -eq 0 ] || \
+      finding 'not pushed' "$unpushed local commit(s) not on origin/$BRANCH"
+  elif [ "$(remote_branch_state "$BRANCH")" = 'gone' ]; then
+    finding 'not pushed' "origin has no branch $BRANCH, so its $COMMITS commit(s) are only here"
+  else
+    finding 'not pushed' "origin/$BRANCH is not fetched here, so what is not pushed is unknown"
+  fi
+}
+
 finished_checks() {
   CUR_SECTION=2
   local found=''
@@ -1274,6 +1310,7 @@ finished_checks() {
     finding 'no Touches' 'the claim commit has no Touches: field to compare against'
   fi
 
+  [ "$STAGE" != 'report' ] || scan_branch_state
   scan_paths
   scan_scaffolding
   scan_secrets

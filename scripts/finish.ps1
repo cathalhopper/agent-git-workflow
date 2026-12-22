@@ -1263,6 +1263,46 @@ function Test-BuildSystem {
     if (Test-Path -LiteralPath (Join-Path $script:Root '.github/workflows')) { $script:HasCi = $true }
 }
 
+# Where the branch stands against origin: how far behind its base it is, what
+# `git merge-tree` predicts a merge would conflict in, and which commits exist only here.
+# Findings, never stops, and only on the bare run: -Pr merges the base in and pushes. The
+# prediction writes its result to the object store and touches no ref, index or file.
+function Invoke-BranchStateScan {
+    $baseRef = "origin/$($script:BaseName)"
+    $behind = [int]((git rev-list --count "HEAD..$baseRef") | Select-Object -First 1)
+    if ($behind -gt 0) {
+        # 0 is a clean merge and 1 is a conflict. Anything else is no answer at all, which a
+        # git too old for --write-tree and histories with nothing in common both give.
+        $out = @(Invoke-Quiet { git merge-tree --write-tree --name-only --no-messages HEAD $baseRef 2>&1 })
+        $rc = $LASTEXITCODE
+        if ($rc -eq 0) {
+            Add-Finding 'behind the base' "$behind behind $baseRef; merge-tree predicts no conflicts"
+        }
+        elseif ($rc -eq 1) {
+            # The first line is the tree. Every line after it is a conflicted path.
+            $files = @(Get-GhOutput $out | Select-Object -Skip 1 | Where-Object { $_ }) -join ', '
+            if (-not $files) { $files = '(git names no file)' }
+            Add-Finding 'behind the base' "$behind behind $baseRef; merge-tree predicts conflicts in: $files"
+        }
+        else {
+            Add-Finding 'behind the base' "$behind behind $baseRef; git merge-tree could not say whether it conflicts"
+            foreach ($line in @(Get-GitSaid $out | Select-Object -First 3)) { Write-Fine "                   $line" }
+        }
+    }
+
+    $name = $script:BranchName
+    if (Test-RemoteRef $name) {
+        $unpushed = [int]((git rev-list --count "refs/remotes/origin/$name..HEAD") | Select-Object -First 1)
+        if ($unpushed -gt 0) { Add-Finding 'not pushed' "$unpushed local commit(s) not on origin/$name" }
+    }
+    elseif ((Get-RemoteBranchState $name) -eq 'gone') {
+        Add-Finding 'not pushed' "origin has no branch $name, so its $($script:Commits) commit(s) are only here"
+    }
+    else {
+        Add-Finding 'not pushed' "origin/$name is not fetched here, so what is not pushed is unknown"
+    }
+}
+
 function Invoke-FinishedChecks {
     $script:CurSection = 2
     Write-Head 'Evidence for you to judge - not a verdict'
@@ -1283,6 +1323,7 @@ function Invoke-FinishedChecks {
         Add-Finding 'no Touches' 'the claim commit has no Touches: field to compare against'
     }
 
+    if ($script:Stage -eq 'report') { Invoke-BranchStateScan }
     Invoke-PathScan
     Invoke-ScaffoldingScan
     Invoke-SecretScan

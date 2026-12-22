@@ -68,7 +68,7 @@ Without `--scope` the script stops at `the first commit on this branch is not a 
 
 ## 2. Is it actually finished?
 
-Run all of it and report what you found before opening anything.
+Run all of it and report what you found before opening anything. The bare run also says how far the branch is behind its base, where a merge conflicts, and which commits are not pushed. Each is a finding: a predicted conflict is §3's to resolve.
 
 **1. Does the work match the claim?**
 
@@ -114,6 +114,8 @@ Do not open a PR you already know is red.
 | `repo-governing` | the patterns in `GOVERNING_PATHS` | `--acknowledge` |
 | `binary file` | an added file `.gitattributes` marks `binary` | `--acknowledge` |
 | `debug scaffolding` | the content of an added line matching the built-in leftover pattern or `SCAFFOLDING_PATTERN`, outside the shipped `scripts/finish.*`, `setup.*` and `env-capabilities.*` | none — a finding only |
+| `behind the base` | commits on `origin/main` the branch does not hold, and the files `git merge-tree` predicts a merge conflicts in | none — a finding only, on the bare run |
+| `not pushed` | commits not on `origin/<branch>`, or a branch `origin` does not have | none — a finding only, on the bare run |
 | `large diff` | more changed lines than `LARGE_DIFF_LINES` | none — a finding only |
 | a credential in an added line | a vendor token prefix or a private key header anywhere in the content, and a secret, token or password assigned a literal value. A value that reads a credential from the environment is not one | **a stop, with no flag.** Change the line |
 
