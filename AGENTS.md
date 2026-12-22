@@ -6,7 +6,7 @@ This repository is a template other projects copy. Everything under `docs/develo
 
 ## Before changing any file in this repository
 
-**Follow `docs/development/starting-new-work.md` as written**: check for overlap, then claim the work with a named branch and a claim commit before the first edit.
+**Follow `docs/development/starting-new-work.md` as written**: check for overlap, then claim the work with a named branch and a claim commit before the first edit. Run it with `scripts/claim.sh` or `scripts/claim.ps1`, and report and wait on a `Stop:`.
 
 ## Before landing any change
 
@@ -20,8 +20,8 @@ This repository is a template other projects copy. Everything under `docs/develo
 ## Before changing a script
 
 - **The bash and PowerShell halves behave identically.** A change to `finish.sh` is a change to `finish.ps1`, and the same for every pair.
-- **Never add an override flag** to `finish.*` — no `--force`, `--yes` or `--skip-checks`. The header of `finish.sh` says why.
-- **Every command that changes state goes through `run` in `finish.sh` and `Invoke-Mutating` in `finish.ps1`.** The header lists them, and the list is kept complete.
+- **Never add an override flag** to `claim.*` or `finish.*` — no `--force`, `--yes` or `--skip-checks`. The header of `finish.sh` says why.
+- **Every command that changes state goes through `run` in `claim.sh` and `finish.sh`, and `Invoke-Mutating` in `claim.ps1` and `finish.ps1`.** Each header lists them, and the list is kept complete.
 - **A change to what a script does updates the document that states it**, in the same commit.
 
 ## Before committing

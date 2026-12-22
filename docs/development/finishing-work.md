@@ -50,12 +50,22 @@ Five preconditions. If any fails, stop and resolve it before going further.
 - [ ] **Working tree is clean.** `git status --porcelain` returns nothing.
 - [ ] **Your view of the remote is current.** `git fetch --prune origin`. If the fetch fails, stop.
 - [ ] **You are on the branch you are finishing.** `git rev-parse --abbrev-ref HEAD`
-- [ ] **You created this branch.** The claim commit's author is you: `git log origin/main..HEAD --reverse --format='%an <%ae>' | head -1`
+- [ ] **You created this branch.** The claim commit's author is you: `git log origin/main..HEAD --reverse --format='%an <%ae>' | head -1`. Where the claim has a `Claimant:` line, its value is also this checkout's: `cat "$(git rev-parse --git-dir)/agw-claimant"`
 - [ ] **`gh` is installed and authenticated.** `gh auth status` — see [`setting-up.md`](setting-up.md) §3.3 if not.
 
 If the working tree is dirty, **stop and ask the user what to do with those changes.** Never stash them, never sweep them into the commit, never switch branches over them.
 
 If the branch is not yours, stop. Report the owner and wait.
+
+**The author and the claimant are both checked, at every stage.** Several agents sharing one git identity all pass the author check, and only the checkout that made the claim passes the second. A claim with no `Claimant:` line is judged by its author alone. [`starting-new-work.md`](starting-new-work.md) §4.4 says where the value comes from.
+
+**Taking a branch over** from another checkout of the same person is the user's decision, once they know nobody is working on it. Make this checkout that claimant by writing the value the stop prints to this worktree's `agw-claimant` file:
+
+```bash
+printf '%s\n' '<the Claimant: value>' > "$(git rev-parse --git-dir)/agw-claimant"
+```
+
+The file holds one claimant, so branches claimed as the previous one stop matching. A branch another person claimed is not taken over this way: the author check still stops it.
 
 **A branch created before this repository adopted these documents** has no `scripts/finish.*` and no claim commit. Its owner merges the base in first, which brings the scripts, then passes the scope on every stage:
 
@@ -186,7 +196,7 @@ Notes:    Bucket size left as a named constant - tuning is a follow-up, not this
 
 **If `gh` cannot run here**, the `--pr` run merges the base in and pushes, then prints the title and body and exits 3. Open the pull request with those values: by hand at the `pull/new/<branch>` URL git prints, or, in an agent session with GitHub tools, with those tools. The web form is not a reason to skip §2. Where `origin` is not on a GitHub host `gh` is logged in to, `scripts/env-capabilities.*` says so, and `--merge` stops naming that as the cause. It reads an SSH host alias, such as `git@github-work:<owner>/<repo>`, through `ssh -G`.
 
-**Draft PRs.** Use `--draft` for work you want visible but not landable. A draft tells the next person's [`starting-new-work.md`](starting-new-work.md) §2 check 4 that the work exists *and* that it is not finished.
+**Draft PRs.** Use `--draft` for work you want visible but not landable. A draft tells the next person's [`starting-new-work.md`](starting-new-work.md) §2 check 4 that the work exists *and* that it is not finished. A `--pr` run without `--draft` marks your own draft ready with `gh pr ready`, after it pushes and refreshes the body. `scripts/claim.* --draft-pr` opens such a draft with the claim.
 
 ---
 
@@ -249,12 +259,14 @@ Confirm your squashed commit is on `main` before deleting anything. `git branch 
 
 `--merge` and `--cleanup` both delete the branch, and both prove all of this first. Any one that fails is a stop, before the primary checkout is switched, a worktree is removed or a branch is deleted.
 
-1. **The branch is yours**, by the claim check in §1, read on the local tip and on `origin`'s. A branch from before the workflow is judged by the author of its first commit off the base, and needs no `--scope` here. A branch the base already contains has no claim commit to read, so it stops.
+1. **The branch is yours**, by the author and claimant checks in §1, read on the local tip and on `origin`'s. A branch from before the workflow is judged by the author of its first commit off the base, and needs no `--scope` here. A branch the base already contains has no claim commit to read, so it stops.
 2. **`origin` answers.** A remote branch whose state cannot be read is not treated as gone.
 3. **The content of the local tip is on `origin/main`**: merging it there changes nothing, and none of its commits takes back work `origin/main` holds.
 4. **The same of the remote tip**, where `origin` has the branch.
 
 It compares content because a squash gives the work a new SHA, and it ignores the repository's merge drivers, so a driver that keeps one side cannot pass for work that landed. It reads each tip again immediately before deleting it. `git push --delete` carries no expected commit, so a push that arrives during the delete itself is not caught.
+
+**Run `--cleanup` from the worktree that claimed the branch.** The claimant is that worktree's own, so `--cleanup --branch <name>` from the primary checkout, or from any other worktree, stops with `this branch was claimed from another checkout` even where the work has landed: cleanup also removes the branch's worktree, and another agent may be sitting in it. Run from its own worktree, the script leaves that directory before removing it. Where the worktree is gone, its claimant went with it: take the branch over per §1. A branch claimed under `AGW_CLAIMANT` is cleaned up from any checkout with the same value set.
 
 ### If you were working in a git worktree
 
@@ -324,6 +336,7 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 | `workflow.conf: SCAFFOLDING_PATTERN …` (exit 2) | The pattern is not valid, or holds a form the bash and PowerShell scripts read differently | Rewrite it with what the comment above the key in `scripts/workflow.conf` allows |
 | `the working tree is not clean` | Uncommitted changes exist in exactly one place | Decide what they are for and commit or remove them yourself. The script never stashes them |
 | `you did not create this branch` | The claim commit's author is not your git identity. Every stage checks it, `--cleanup` included | Tell the owner it looks ready, and wait. If the base the stop names is wrong, re-run with `--base <branch>` instead |
+| `this branch was claimed from another checkout` | The claim commit's author is you, and its `Claimant:` is not this checkout's: another agent, another worktree or another clone made it. `--cleanup` from the primary checkout after working in a worktree stops here too | Run the script from the worktree the stop names. Where that worktree is gone, or the user decides to take the branch over, §1 *Taking a branch over* |
 | `origin/<base> does not exist` | The resolved base is not on the remote, usually because `origin/HEAD` is unset and the base is not `main` | Set `DEFAULT_BASE` in `scripts/workflow.conf` |
 | `cannot tell which base branch this branch targets` | Two candidate bases are equally distant from `HEAD`, and the script does not guess | Say which: `--base <branch>` (`-Base` in PowerShell). See [`starting-new-work.md`](starting-new-work.md) §4.3 |
 | `some changed files need a decision` | A path or an added line from the §2 check 5 table was flagged | Look at each one. A `secret:<path>:<line>` entry that is a credential is removed and rotated, never acknowledged. Add the ones that belong to the same `--pr` run with `--acknowledge "<path,...>"`, spelled as the stop lists them. The stop lists them and does not write that command for you |
@@ -341,6 +354,7 @@ Almost everything in git is recoverable, provided you stop before doing the seco
 | `pull request #<n> was opened by <login>, not by you` | The branch has an open pull request, and its author is not the login `gh` reports. `--pr` reads this before it merges or pushes anything | Never change a pull request you did not open. Tell its author what you have, and wait |
 | `a pull request already exists for this branch and its state is <state>` | The branch's pull request is merged or closed. `--pr` reads this before it merges or pushes anything | A merged one: finish with `--cleanup`. A closed one: ask the user before reopening it |
 | `gh pr create failed` | `gh` refused after the branch was pushed | Read gh's message above the stop. The branch is pushed, as `Already done in this run` lists; fix the cause and re-run `--pr` |
+| `gh pr ready failed for pull request #<n>` | The branch is pushed and the body refreshed, as `Already done in this run` lists, and `gh` could not mark your draft ready | Act on what gh printed above the stop, then re-run `--pr`. `--merge` stops on a draft |
 | `opened the pull request but could not read it back` | `gh pr create` succeeded, as `Already done in this run` lists, and the `gh pr view` after it failed or answered nothing | Do not open another. Read the pull request once `gh` answers, then continue from §5 |
 | `there is no pull request for this branch` | `--merge` ran before `--pr` opened one | Run `--pr` first |
 | `gh could not read the pull request for this branch` | `gh` failed for a reason it names, such as `origin` not being a GitHub host | Act on what gh said. Where no GitHub route exists, land the branch through the remote's own review and run `--cleanup` |

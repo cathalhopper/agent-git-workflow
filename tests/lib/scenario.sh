@@ -6,7 +6,8 @@
 #   scenario.sh steps <id>                       how many steps it has
 #   scenario.sh prepare <id> <step> <box> <sh|ps1>
 #                                                builds the box, and writes $box/args, one
-#                                                argument a line, $box/cwd and $box/env
+#                                                argument a line, $box/cwd, $box/env and
+#                                                $box/script, which is finish or claim
 #   scenario.sh judge <id> <step> <box> <exit code>
 #                                                reads $box/out and $box/err. Prints every
 #                                                expectation that does not hold, and exits 1
@@ -27,7 +28,7 @@ LIB=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 TABLE="${TEST_SCENARIOS:-$FX_REPO/tests/scenarios.txt}"
 
-usage() { sed -n '3,18p' "${BASH_SOURCE[0]}" >&2; exit 2; }
+usage() { sed -n '3,19p' "${BASH_SOURCE[0]}" >&2; exit 2; }
 
 # The table without comments, blanks and padding, tab separated, id repeated on each step.
 rows() {
@@ -59,6 +60,8 @@ list() {
     [ "$id" != "$last" ] || continue
     last="$id"
     if has_word "$group" old-git; then old_git || continue; else ! old_git || continue; fi
+    # TEST_ONLY is a regular expression over the ids.
+    if [ -n "${TEST_ONLY:-}" ] && ! [[ "$id" =~ $TEST_ONLY ]]; then continue; fi
     # TEST_SHARD=2/3 is every third scenario, starting at the second.
     n=$((n + 1))
     if [ -n "${TEST_SHARD:-}" ] && [ $(((n - ${TEST_SHARD%/*}) % ${TEST_SHARD#*/})) -ne 0 ]; then continue; fi
@@ -69,6 +72,7 @@ list() {
     fi
     printf '%s\t%s\n' "$id" "$status"
   done <<<"$all"
+  [ -z "${TEST_ONLY:-}" ] || [ "$n" -gt 0 ] || { echo "no scenario matches TEST_ONLY: $TEST_ONLY" >&2; exit 2; }
 }
 
 steps() { rows | awk -F'\t' -v id="$1" '$1 == id { n++ } END { print n + 0 }'; }
@@ -85,6 +89,7 @@ load_row() {
   [ "$EXIT" -ne 1 ] || [ -n "$STOP" ] || { echo "scenario '$1': exit 1 needs its Stop: line" >&2; exit 2; }
 }
 
+# A row whose arguments start with the word claim runs claim.*, and every other runs finish.*.
 # --dry-run is -DryRun in PowerShell. Only the flag is respelled, never a value.
 write_args() {
   local shell="$1" name a flag word
@@ -93,6 +98,8 @@ write_args() {
     ARGS="${ARGS%%\{*}$(get_var "$name")${ARGS#*\}}"
   done
   eval "set -- $ARGS"
+  echo finish > "$BOX/script"
+  if [ "${1:-}" = claim ]; then shift; echo claim > "$BOX/script"; fi
   for a in ${1+"$@"}; do
     if [ "$shell" = 'ps1' ] && [ "${a#--}" != "$a" ]; then
       flag=''
@@ -210,7 +217,7 @@ $(diff "$BOX/tracking.before" "$BOX/tracking.after" || true)"
   done
 
   [ -n "$wrong" ] || return 0
-  printf 'scenario %s, step %s: %s\n\n%s\n' "$1" "$2" "$(tr '\n' ' ' < "$BOX/args")" "$wrong"
+  printf 'scenario %s, step %s: %s\n\n%s\n' "$1" "$2" "$(cat "$BOX/script") $(tr '\n' ' ' < "$BOX/args")" "$wrong"
   printf -- '---- what the run said\n'
   cat "$BOX/said"
   if [ -f "$BOX/gh.json.log" ]; then

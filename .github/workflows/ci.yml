@@ -94,13 +94,16 @@ jobs:
       matrix:
         include:
           - { name: Linux pwsh 7, os: ubuntu-latest, shell: pwsh, version: 7 }
-          # Starting a process is slow on Windows, so each shell's scenarios are split three ways.
-          - { name: Windows pwsh 7, os: windows-latest, shell: pwsh, version: 7, shard: 1/3 }
-          - { name: Windows pwsh 7, os: windows-latest, shell: pwsh, version: 7, shard: 2/3 }
-          - { name: Windows pwsh 7, os: windows-latest, shell: pwsh, version: 7, shard: 3/3 }
-          - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell, version: 5, shard: 1/3 }
-          - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell, version: 5, shard: 2/3 }
-          - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell, version: 5, shard: 3/3 }
+          # Starting a process is slow on Windows, so each shell's scenarios are split.
+          - { name: Windows pwsh 7, os: windows-latest, shell: pwsh, version: 7, shard: 1/4 }
+          - { name: Windows pwsh 7, os: windows-latest, shell: pwsh, version: 7, shard: 2/4 }
+          - { name: Windows pwsh 7, os: windows-latest, shell: pwsh, version: 7, shard: 3/4 }
+          - { name: Windows pwsh 7, os: windows-latest, shell: pwsh, version: 7, shard: 4/4 }
+          - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell, version: 5, shard: 1/5 }
+          - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell, version: 5, shard: 2/5 }
+          - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell, version: 5, shard: 3/5 }
+          - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell, version: 5, shard: 4/5 }
+          - { name: Windows PowerShell 5.1, os: windows-latest, shell: powershell, version: 5, shard: 5/5 }
     env:
       TEST_SHARD: ${{ matrix.shard }}
     defaults:

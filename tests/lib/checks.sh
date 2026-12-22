@@ -95,3 +95,35 @@ check_lists_both_leftovers() {
 
 # The stop is on stderr, where a caller that captures stdout still sees it.
 check_stop_on_stderr() { tr -d '\r' < "$BOX/err" | grep '^Stop: ' > /dev/null || echo 'the Stop: line is not on stderr'; }
+
+# --------------------------------------------------------------------------- claims
+
+claim_trailer() {
+  git -C "$(get_var CLONE)" log -1 --format="%(trailers:key=$1,valueonly)" "$(get_var BRANCH)" | sed '/^$/d'
+}
+
+# One empty commit off main, whose fields git reads as trailers, naming this checkout.
+check_claim_recorded() {
+  local c b; c=$(get_var CLONE); b=$(get_var BRANCH)
+  [ "$(git -C "$c" rev-parse "$b^")" = "$(origin_git rev-parse main)" ] || echo 'the claim is not one commit off main'
+  [ "$(git -C "$c" rev-parse "$b^{tree}")" = "$(origin_git rev-parse 'main^{tree}')" ] || echo 'the claim commit changes a file'
+  case "$(git -C "$c" log -1 --format=%s "$b")" in 'claim: '?*) ;; *) echo 'the subject does not start claim:' ;; esac
+  [ -n "$(claim_trailer Scope)" ] || echo 'Scope is not a trailer'
+  [ "$(claim_trailer Touches)" = 'src/*' ] || echo "Touches is $(claim_trailer Touches)"
+  [ "$(claim_trailer Split)" = No ] || echo "Split is $(claim_trailer Split)"
+  [ "$(claim_trailer Claimant)" = "$(cat "$(git -C "$(get_var CWD)" rev-parse --path-format=absolute --git-dir)/agw-claimant")" ] \
+    || echo "Claimant is $(claim_trailer Claimant), and not what this checkout holds"
+}
+check_overlap_recorded() {
+  [ "$(claim_trailer Acknowledged)" = "$(get_var RIVAL)" ] || echo 'the claim does not record the overlap'
+}
+# Bob's claim is on origin exactly as he made it.
+check_rival_kept() {
+  [ "$(origin_git rev-parse -q --verify "refs/heads/$(get_var RIVAL)")" = "$(get_var RIVAL_SHA)" ] \
+    || echo "origin/$(get_var RIVAL) is not Bob's claim"
+}
+check_claim_not_merged() {
+  [ "$(git -C "$(get_var CLONE)" rev-list --count "origin/main..$(get_var BRANCH)")" = 1 ] \
+    || echo 'the local branch holds more than its own claim'
+}
+check_not_on_origin() { ! origin_has "$(get_var BRANCH)" || echo 'the branch reached origin'; }

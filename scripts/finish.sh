@@ -40,7 +40,7 @@
 #                              the contract.
 #
 # THE COMPLETE SET OF COMMANDS THAT CHANGE ANYTHING
-#   Thirteen, and `git fetch` is the only one that is not behind run() - it runs even
+#   Fourteen, and `git fetch` is the only one that is not behind run() - it runs even
 #   under --dry-run, because every answer this script gives depends on it. Nothing else
 #   in this file mutates anything.
 #
@@ -50,6 +50,7 @@
 #     git push -u origin <branch>
 #     gh pr create --base <base> --title <t> --body-file <f> [--draft]
 #     gh pr edit <n> --body-file <f>
+#     gh pr ready <n>
 #     gh pr merge <n> --squash --subject <t> --body-file <f> --match-head-commit <sha>
 #     git push origin --delete <branch>
 #     git switch <base>
@@ -639,6 +640,8 @@ PRIMARY=''
 WT_PATH=''
 WT_LOCKED=''
 ROOT=''
+MY_CLAIMANT=''    # who this checkout claims as. claim.* writes it, and check_owner compares it
+CLAIMANT_FILE=''
 BRANCH=''
 BASE=''
 BASE_WHY=''
@@ -666,6 +669,14 @@ repo_context() {
   gitdir=$(git rev-parse --path-format=absolute --git-dir)
   commondir=$(git rev-parse --path-format=absolute --git-common-dir)
   if [ "$gitdir" != "$commondir" ]; then IN_WORKTREE=1; fi
+
+  # Read here, once: cleanup leaves the worktree it is run from, and the file is that
+  # worktree's own.
+  CLAIMANT_FILE="$gitdir/agw-claimant"
+  MY_CLAIMANT="${AGW_CLAIMANT:-}"
+  if [ -z "$MY_CLAIMANT" ] && [ -r "$CLAIMANT_FILE" ]; then
+    MY_CLAIMANT=$(tr -d '\r' < "$CLAIMANT_FILE")
+  fi
 
   ROOT=$(git rev-parse --path-format=absolute --show-toplevel)
 
@@ -703,6 +714,20 @@ worktree_for_branch() {
       'worktree '*) path="${line#worktree }" ;;
       'branch '*)   [ "${line#branch }" = "$want" ] && { printf '%s' "$path"; return 0; } ;;
     esac
+  done <<EOF
+$(git worktree list --porcelain)
+EOF
+  return 0
+}
+
+# Prints the path of the worktree whose claimant file holds $1, or nothing.
+worktree_for_claimant() {
+  local line path dir
+  while IFS= read -r line; do
+    case "$line" in 'worktree '*) path="${line#worktree }" ;; *) continue ;; esac
+    dir=$(git -C "$path" rev-parse --path-format=absolute --git-dir 2>/dev/null) || continue
+    [ -r "$dir/agw-claimant" ] || continue
+    if [ "$(tr -d '\r' < "$dir/agw-claimant")" = "$1" ]; then printf '%s' "$path"; return 0; fi
   done <<EOF
 $(git worktree list --porcelain)
 EOF
@@ -930,18 +955,20 @@ CLAIM_SHA=''
 CLAIM_SUBJECT=''
 CLAIM_BODY=''
 CLAIM_AUTHOR=''
+CLAIM_CLAIMANT=''
 SCOPE=''
 CLAIM_TOUCHES=''
 COMMITS=0
 GH_LOGIN=''
 
-# Pulls one "Field: value" paragraph out of the claim commit body, joined onto one line.
+# Pulls one "Field: value" block out of the claim commit body, joined onto one line. It runs
+# to a blank line, the next field, or a trailer such as Co-Authored-By:.
 claim_field() {
   printf '%s\n' "$CLAIM_BODY" | awk -v want="$1:" '
-    index($0, want) == 1 { inblock = 1; sub(/^[^:]*:[ \t]*/, ""); buf = $0; next }
-    inblock && NF       { buf = buf " " $0; next }
-    inblock && !NF      { exit }
-    END                 { if (buf != "") print buf }
+    !inblock && index($0, want) == 1 { inblock = 1; sub(/^[^:]*:[ \t]*/, ""); buf = $0; next }
+    inblock && (!NF || /^(Scope|Touches|Split|Claimant|Acknowledged):/ || /^[A-Za-z]+(-[A-Za-z]+)+: /) { exit }
+    inblock                          { buf = buf " " $0 }
+    END                              { if (buf != "") print buf }
   '
 }
 
@@ -950,8 +977,12 @@ claim_field() {
 # a branch from before the workflow has no claim commit, and its first commit is read the
 # same way. Sets CLAIM_*. Preflight and cleanup both call it, so neither merges nor deletes
 # a branch the other would refuse.
+#
+# Agents sharing one git identity all pass the author check, so where the claim commit has a
+# Claimant: trailer this checkout has to be that claimant as well. A claim without one is
+# judged by its author alone.
 check_owner() {
-  local tip="$1" me_name me_email me
+  local tip="$1" me_name me_email me where=''
   me_name=$(git config user.name || true)
   me_email=$(git config user.email || true)
   me="$me_name <$me_email>"
@@ -985,6 +1016,23 @@ check_owner() {
       '' \
       "finishing someone else's work is their decision and their timing - they may know" \
       'something about it that you do not. Tell them it looks ready and wait'
+  fi
+
+  CLAIM_CLAIMANT=$(claim_field 'Claimant')
+  if [ -n "$CLAIM_CLAIMANT" ] && [ "$CLAIM_CLAIMANT" != "$MY_CLAIMANT" ]; then
+    where=$(worktree_for_claimant "$CLAIM_CLAIMANT")
+    stop \
+      'this branch was claimed from another checkout' \
+      "  claimed by     $CLAIM_CLAIMANT" \
+      "  this checkout  ${MY_CLAIMANT:-(no claimant)}" \
+      'the git identity is the same, so another agent of yours may be working on it.' \
+      ${where:+"It was claimed in this worktree, so run the script from there:"} ${where:+"  $where"} \
+      '' \
+      'Report it to the user and wait. Taking the branch over is their decision, once they' \
+      'know nobody is working on it. It makes this checkout that claimant, and branches' \
+      'claimed as the present one stop matching:' \
+      '' \
+      "  printf '%s\n' $(shell_quote "$CLAIM_CLAIMANT") > $(shell_quote "$CLAIMANT_FILE")"
   fi
 }
 
@@ -1103,6 +1151,7 @@ preflight() {
   fine "commits       $COMMITS ahead of origin/$BASE"
   fine "claim         $CLAIM_SUBJECT"
   fine "author        $CLAIM_AUTHOR"
+  [ -n "$CLAIM_CLAIMANT" ] && fine "claimant      $CLAIM_CLAIMANT"
   [ -n "$GH_LOGIN" ] && fine "github        $GH_LOGIN"
   if [ "$IN_WORKTREE" -eq 1 ]; then
     fine "worktree      $WT_PATH"
@@ -1652,6 +1701,7 @@ EOF
 PR_NUMBER=''
 PR_URL=''
 PR_TITLE=''
+PR_IS_DRAFT=''
 
 # The branch-name prefix, from workflow.conf's BRANCH_TYPES. Empty when none matches.
 pr_type() {
@@ -1750,12 +1800,13 @@ read_existing_pr() {
   local existing='' state author stage_section="$CUR_SECTION"
   PR_NUMBER=''
   PR_URL=''
+  PR_IS_DRAFT=''
   [ "$CAP_GH" -eq 1 ] || return 0
-  existing=$(gh pr view "$BRANCH" --json number,state,url,author \
-    --jq '[.number,.state,.url,.author.login]|@tsv' 2>/dev/null) || existing=''
+  existing=$(gh pr view "$BRANCH" --json number,state,url,isDraft,author \
+    --jq '[.number,.state,.url,(.isDraft|tostring),.author.login]|@tsv' 2>/dev/null) || existing=''
   [ -n "$existing" ] || return 0
   CUR_SECTION=4
-  IFS=$'\t' read -r PR_NUMBER state PR_URL author <<EOF
+  IFS=$'\t' read -r PR_NUMBER state PR_URL PR_IS_DRAFT author <<EOF
 $existing
 EOF
 
@@ -1799,6 +1850,15 @@ open_pull_request() {
       fine 'a real run pushes the branch and refreshes its body'
     else
       good "pull request #$PR_NUMBER already open - pushed the update and refreshed its body"
+    fi
+    # claim.* opens a draft with the claim, and this stage is where its work is finished.
+    # read_existing_pr has just checked that the pull request is yours.
+    if [ "$PR_IS_DRAFT" = 'true' ] && [ "$DRAFT" -eq 0 ]; then
+      run gh pr ready "$PR_NUMBER" || stop \
+        "gh pr ready failed for pull request #$PR_NUMBER" \
+        'the branch is pushed and the body is refreshed, and the pull request is still a draft,' \
+        'which --merge refuses. Act on what gh printed above, then re-run this stage'
+      [ "$DRYRUN" -eq 1 ] || good "pull request #$PR_NUMBER is no longer a draft"
     fi
     plain "$PR_URL"
     return 0

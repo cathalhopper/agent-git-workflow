@@ -265,15 +265,15 @@ else
   record OK 'executable bit' 'every shell script is 100755'
 fi
 
-# ------------------------------------------------------------------ 7. the finish scripts mutate nothing they must not
+# ------------------------------------------------------------------ 7. the claim and finish scripts mutate nothing they must not
 
-step 'finish scripts: forbidden operations'
-# The header of scripts/finish.sh names the operations that must never run from it, and
-# lists every command in it that changes state. A message that tells a person not to
-# rebase is not a rebase, so the audit reads what executes: comments and quoted strings
-# are removed first. Remove-Item -Force is not git --force, so the patterns name git's.
+step 'claim and finish scripts: forbidden operations'
+# The headers of scripts/claim.sh and scripts/finish.sh name the operations that must never
+# run from them, and list every command in them that changes state. A message that tells a
+# person not to rebase is not a rebase, so the audit reads what executes: comments and quoted
+# strings are removed first. Remove-Item -Force is not git --force, so the patterns name git's.
 offenders=''
-for f in scripts/finish.sh scripts/finish.ps1; do
+for f in scripts/claim.sh scripts/claim.ps1 scripts/finish.sh scripts/finish.ps1; do
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     offenders="${offenders}${offenders:+
@@ -284,28 +284,30 @@ EOF
 done
 if [ -n "$offenders" ]; then
   printf '%s\n' "$offenders"
-  record FAIL 'forbidden operations' 'a finish script executes force, rebase, reset --hard or stash'
+  record FAIL 'forbidden operations' 'a claim or finish script executes force, rebase, reset --hard or stash'
 else
-  record OK 'forbidden operations' 'neither finish script forces, rebases, resets or stashes'
+  record OK 'forbidden operations' 'no claim or finish script forces, rebases, resets or stashes'
 fi
 
-step 'finish scripts: no override flag'
+step 'claim and finish scripts: no override flag'
 # Permission systems match on command prefixes: once --merge is approved, --merge --force
 # is approved with it. The header of scripts/finish.sh says why there must be no such flag.
 overrides=''
-if hits=$(grep -nE '^[[:space:]]*--(force|yes|skip-checks)\)' scripts/finish.sh); then
-  overrides="${overrides}${overrides:+
-}$(printf '%s' "$hits" | sed 's/^/     scripts\/finish.sh:/')"
-fi
-if hits=$(grep -niE '^[[:space:]]*\[switch\]\$(Force|Yes|SkipChecks)' scripts/finish.ps1); then
-  overrides="${overrides}${overrides:+
-}$(printf '%s' "$hits" | sed 's/^/     scripts\/finish.ps1:/')"
-fi
+for f in claim finish; do
+  if hits=$(grep -nE '^[[:space:]]*([^)]*\|)?--(force|yes|skip-checks)(\|[^)]*)?\)' "scripts/$f.sh"); then
+    overrides="${overrides}${overrides:+
+}$(printf '%s' "$hits" | sed "s/^/     scripts\/$f.sh:/")"
+  fi
+  if hits=$(grep -niE '^[[:space:]]*(\[switch\]\$(Force|Yes|SkipChecks)|'"'-(Force|Yes|SkipChecks)')"'' "scripts/$f.ps1"); then
+    overrides="${overrides}${overrides:+
+}$(printf '%s' "$hits" | sed "s/^/     scripts\/$f.ps1:/")"
+  fi
+done
 if [ -n "$overrides" ]; then
   printf '%s\n' "$overrides"
-  record FAIL 'no override flag' 'a finish script accepts an override flag'
+  record FAIL 'no override flag' 'a claim or finish script accepts an override flag'
 else
-  record OK 'no override flag' 'neither finish script accepts one'
+  record OK 'no override flag' 'no claim or finish script accepts one'
 fi
 
 # ------------------------------------------------------------------ 8. lint

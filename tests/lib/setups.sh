@@ -193,3 +193,107 @@ setup_landed() {
 setup_old_commit() { set_var OLD "$(origin_git rev-list --max-parents=0 main)"; }
 
 setup_auto_delete() { gh_state '.autoDelete = true'; }
+
+setup_pr_ready_fails() { gh_state '.fail["pr ready"] = "HTTP 502: Bad Gateway"'; }
+
+# --------------------------------------------------------------------------- other claims
+
+# bob_claims <branch> <touches> [date]: Bob's claim, in his clone alone. RIVAL is its branch
+# and RIVAL_SHA the claim commit.
+bob_claims() {
+  [ -d "$BOX/bob" ] || make_clone bob "$BOB"
+  git -C "$BOX/bob" switch -q --no-track -c "$1" origin/main
+  GIT_COMMITTER_DATE="${3:-2026-01-02T03:04:05Z}" git -C "$BOX/bob" commit -q --allow-empty \
+    -m 'claim: retries after a 429' -m 'Scope: Retry storm.' -m "Touches: $2" -m 'Split: No'
+  set_var RIVAL "$1"
+  set_var RIVAL_SHA "$(git -C "$BOX/bob" rev-parse HEAD)"
+}
+
+setup_rival() {
+  bob_claims fix/api-429-retry-storm 'src/*' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  push_branch "$BOX/bob"
+}
+setup_rival_dormant() { bob_claims fix/api-429-retry-storm 'src/*' 2020-01-01T00:00:00Z; push_branch "$BOX/bob"; }
+setup_rival_abandoned() {
+  setup_rival
+  git -C "$BOX/bob" commit -q --allow-empty -m 'abandoned: superseded by feat/api-rate-limiting'
+  push_branch "$BOX/bob"
+}
+setup_rival_same_name() { bob_claims "$(get_var BRANCH)" 'src/*'; push_branch "$BOX/bob"; }
+
+# A branch from before the workflow: work, and no claim commit.
+setup_rival_no_claim() {
+  make_clone bob "$BOB"
+  git -C "$BOX/bob" switch -q --no-track -c api-retries origin/main
+  commit_file "$BOX/bob" src/retry.txt 'retry' 'retry after a 429'
+  push_branch "$BOX/bob"
+}
+
+# Bob's push reaches origin after Alice has looked and before hers does: her pre-push hook
+# makes it.
+push_bob_inside_alices() {
+  cat > "$BOX/alice/.git/hooks/pre-push" <<EOF
+#!/bin/sh
+unset \$(git rev-parse --local-env-vars)
+exec git -C '$BOX/bob' push -q origin HEAD
+EOF
+  chmod +x "$BOX/alice/.git/hooks/pre-push"
+}
+setup_rival_at_push()       { bob_claims fix/api-429-retry-storm 'src/*'; push_bob_inside_alices; }
+setup_rival_at_push_later() { bob_claims fix/api-429-retry-storm 'src/*' 2037-01-01T00:00:00Z; push_bob_inside_alices; }
+setup_same_name_at_push()   { bob_claims "$(get_var BRANCH)" 'src/*'; push_bob_inside_alices; }
+
+setup_local_branch() { git -C "$BOX/alice" branch -q --no-track "$(get_var BRANCH)" origin/main; }
+
+setup_one_branch_clone() {
+  git -C "$BOX/alice" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+}
+
+setup_push_refused() {
+  printf '#!/bin/sh\necho "not today" >&2\nexit 1\n' > "$BOX/remotes/widget.git/hooks/pre-receive"
+  chmod +x "$BOX/remotes/widget.git/hooks/pre-receive"
+}
+
+# A hook that puts a ticket number in front of every subject.
+setup_rewriting_hook() {
+  cat > "$BOX/alice/.git/hooks/commit-msg" <<'EOF'
+#!/bin/sh
+{ printf 'ABC-1 '; cat "$1"; } > "$1.new" && mv "$1.new" "$1"
+EOF
+  chmod +x "$BOX/alice/.git/hooks/commit-msg"
+}
+
+# --------------------------------------------------------------------------- one identity, two checkouts
+
+# Alice is in a worktree on no branch, as an agent starting a task is.
+setup_empty_worktree() {
+  git -C "$BOX/alice" worktree add -q --detach "$BOX/trees/rate limiting" origin/main
+  set_var CWD "$BOX/trees/rate limiting"
+}
+
+setup_work_pushed() {
+  commit_file "$(here)" src/bucket.txt 'a token bucket' 'feat: add the token bucket'
+  push_branch "$(here)"
+}
+
+# The branch is checked out in a second worktree, and Alice is there.
+setup_second_worktree() {
+  git -C "$BOX/trees/rate limiting" switch -q --detach
+  git -C "$BOX/alice" worktree add -q "$BOX/trees/second" "$(get_var BRANCH)"
+  set_var CWD "$BOX/trees/second"
+}
+
+# Back to the worktree that claimed it, and the second one is gone.
+setup_first_worktree() {
+  set_var CWD "$BOX/trees/rate limiting"
+  if [ -d "$BOX/trees/second" ]; then git -C "$BOX/alice" worktree remove "$BOX/trees/second"; fi
+  git -C "$(here)" switch -q "$(get_var BRANCH)"
+}
+
+setup_from_primary() { set_var CWD "$BOX/alice"; }
+
+setup_claimant_set() { echo 'AGW_CLAIMANT=loop-a' >> "$BOX/env"; }
+setup_claimant_unset() {
+  grep -v '^AGW_CLAIMANT=' "$BOX/env" > "$BOX/env.new"
+  mv "$BOX/env.new" "$BOX/env"
+}
