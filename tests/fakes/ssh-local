@@ -8,4 +8,5 @@ root="$1"
 verb=${3%% *}
 path=${3#* }
 path=$(printf '%s' "$path" | tr -d "'")
-exec git "${verb#git-}" "$root/${path##*/}"
+# From inside, so that no path is an argument: Git Bash rewrites one it hands to git.exe.
+cd "$root" && exec git "${verb#git-}" "./${path##*/}"

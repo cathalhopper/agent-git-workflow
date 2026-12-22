@@ -17,14 +17,9 @@
 # bash 3.2, and Git Bash on Windows, where the PowerShell runner calls it.
 
 FX_LIB=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-FX_REPO=$(CDPATH='' cd -- "$FX_LIB/../.." && pwd)
-FX_FAKES="$FX_REPO/tests/fakes"
-# The scripts a box is built with. Point it at a broken copy to prove the suite notices.
-FX_SCRIPTS="${TEST_SCRIPTS_DIR:-$FX_REPO/scripts}"
-
-# shellcheck disable=SC2034  # setups.sh uses it
-ALICE='Alice Example <alice@example.com>'   # runs the scripts; the gh login is alice
-BOB='Bob Example <bob@example.com>'         # somebody else
+# Git Bash rewrites arguments that look like paths for a native program. Every path here is
+# already in the C:/ form git prints, and rewriting breaks it.
+export MSYS2_ARG_CONV_EXCL='*'
 
 # A path as git prints it: C:/... on Windows, physical everywhere, so that paths compare.
 fx_path() {
@@ -32,6 +27,15 @@ fx_path() {
   p=$(CDPATH='' cd -- "$1" && pwd -P)
   if command -v cygpath >/dev/null 2>&1; then cygpath -m -l "$p"; else printf '%s\n' "$p"; fi
 }
+
+FX_REPO=$(fx_path "$FX_LIB/../..")
+FX_FAKES="$FX_REPO/tests/fakes"
+# The scripts a box is built with. Point it at a broken copy to prove the suite notices.
+FX_SCRIPTS="${TEST_SCRIPTS_DIR:-$FX_REPO/scripts}"
+
+# shellcheck disable=SC2034  # setups.sh uses it
+ALICE='Alice Example <alice@example.com>'   # runs the scripts; the gh login is alice
+BOB='Bob Example <bob@example.com>'         # somebody else
 
 set_var() { printf '%s\n' "$2" > "$BOX/vars/$1"; }
 get_var() { cat "$BOX/vars/$1" 2>/dev/null || true; }
@@ -46,7 +50,7 @@ fx_isolate() {
   while IFS= read -r v; do
     [ -n "$v" ] && export "${v?}"
   done < "$BOX/env"
-  PATH="$FX_FAKES:$PATH"
+  PATH="$FX_LIB/../fakes:$PATH"   # not $FX_FAKES: a C:/ in PATH reads as two entries
 }
 
 # Starts a box in the empty directory $1 and enters its isolation.

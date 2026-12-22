@@ -16,6 +16,7 @@ set -euo pipefail
 
 STATE="${FAKE_GH_STATE:?FAKE_GH_STATE is not set}"
 LOG="$STATE.log"
+export MSYS2_ARG_CONV_EXCL='*'   # Git Bash is not to rewrite the paths jq is given
 
 if [ "${1:-}" = '--argv-file' ]; then
   # Fixed count, one NUL-terminated argument each: bash 3.2 has no mapfile -d.
