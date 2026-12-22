@@ -74,6 +74,16 @@ function Get-ToolVersion {
     }
 }
 
+# scripts/finish.* stops on a git older than this.
+$gitNeeds = '2.38'
+
+# True when $Version, one Get-ToolVersion returned, is older than $gitNeeds.
+function Test-GitTooOld {
+    param([string]$Version)
+    if ($Version -notmatch '^[0-9]+\.[0-9]+') { return $false }
+    return ([version]$Matches[0] -lt [version]$gitNeeds)
+}
+
 # Installs a winget package only if its command is not already on PATH.
 function Install-IfMissing {
     param(
@@ -142,6 +152,14 @@ Write-Head 'Steps this script will not do for you'
 
 $actions = @()
 
+$gitVersion = Get-ToolVersion -Name 'git'
+if (Test-GitTooOld $gitVersion) {
+    Write-Host "  git $gitVersion is too old: scripts/finish.* needs $gitNeeds or newer." -ForegroundColor Yellow
+    Write-Host '  docs/development/setting-up.md section 3.1 has the upgrade commands.'
+    Write-Host ''
+    $actions += "upgrade git to $gitNeeds or newer"
+}
+
 # The identity git uses here - a repository setting over the global one - which is the
 # one scripts/finish.* compares with the claim commit author.
 $gitName  = git config --get user.name
@@ -204,6 +222,8 @@ foreach ($row in $rows) {
     $version = Get-ToolVersion -Name $row.Command
     if ($null -eq $version) {
         Show-Row -Name $row.Name -Version '-' -Status 'MISSING - restart your shell, then re-run'
+    } elseif ($row.Command -eq 'git' -and (Test-GitTooOld $version)) {
+        Show-Row -Name $row.Name -Version $version -Status "TOO OLD - needs $gitNeeds or newer"
     } else {
         Show-Row -Name $row.Name -Version $version -Status 'OK'
     }

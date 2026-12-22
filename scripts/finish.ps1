@@ -52,6 +52,9 @@
       git worktree prune
       git branch -D <branch>
 
+    Proving that a branch landed also runs git merge-tree and git commit-tree. Both write
+    objects that no ref reaches, and move no ref, no index and no working tree.
+
     No command this script runs forces, rebases, resets or stashes. The words themselves
     appear further down, in comments and in the messages that refuse those actions, so
     the audit is a Select-String and a read of each hit:
@@ -124,7 +127,8 @@
     The branch to clean up, when -Cleanup runs from somewhere else.
 
 .PARAMETER Sha
-    The squashed commit, for -Cleanup when there is no pull request to read it from.
+    The squashed commit, for -Cleanup. Optional: it is checked and reported, and never
+    taken as proof that the branch landed.
 
 .EXAMPLE
     .\scripts\finish.ps1
@@ -485,6 +489,32 @@ function Format-Field {
 
 # --------------------------------------------------------------------------- context
 
+# git merge-tree --write-tree, which cleanup proves a branch landed with, arrived in 2.38.
+$script:GitNeeds = '2.38'
+
+# Runs before Get-RepoContext, whose own commands an old enough git rejects. Only the first
+# two numbers are read, so "2.39.3 (Apple Git-146)" and "2.47.1.windows.1" both parse.
+function Test-GitVersion {
+    $said = ''
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        $said = "$(@(Invoke-Quiet { git --version 2>$null }) | Select-Object -First 1)"
+    }
+    if ($said -notmatch '^[^0-9]*([0-9]+)\.([0-9]+)') {
+        $why = @()
+        if ($said) { $why = @("git --version said: $said") }
+        Stop-Now "git's version could not be read" ($why + @(
+            "this script needs git $($script:GitNeeds) or newer on PATH. docs/development/setting-up.md",
+            'section 3.1 has the install commands'))
+    }
+    $version = "$($Matches[1]).$($Matches[2])"
+    if ([version]$version -lt [version]$script:GitNeeds) {
+        Stop-Now "git $version is too old: this script needs $($script:GitNeeds) or newer" @(
+            "git --version said: $said",
+            'cleanup proves a branch landed with git merge-tree --write-tree, which an older git',
+            'does not have. docs/development/setting-up.md section 3.1 has the install commands')
+    }
+}
+
 $script:InWorktree  = $false
 $script:Primary     = ''
 $script:Root        = ''
@@ -492,6 +522,7 @@ $script:WtLocked    = ''
 $script:BranchName  = ''
 $script:BaseName    = ''
 $script:BaseWhy     = ''
+$script:BaseFrom    = 'HEAD'  # the commit the base is resolved from. -Cleanup sets the tip of its branch
 $script:ResolvedDefault = ''
 $script:BaseNotes   = @()   # printed by preflight under the base line
 
@@ -644,7 +675,7 @@ function Resolve-Base {
     # An alternate base in this branch's history means the branch was cut from it.
     $contained = @()
     foreach ($alt in $candidates) {
-        Invoke-Quiet { git merge-base --is-ancestor "refs/remotes/origin/$alt" HEAD *> $null }
+        Invoke-Quiet { git merge-base --is-ancestor "refs/remotes/origin/$alt" $script:BaseFrom *> $null }
         if ($LASTEXITCODE -eq 0) { $contained += $alt }
     }
 
@@ -655,7 +686,7 @@ function Resolve-Base {
     }
 
     if ($contained.Count -eq 0) {
-        Invoke-Quiet { git merge-base --is-ancestor "refs/remotes/origin/$default" HEAD *> $null }
+        Invoke-Quiet { git merge-base --is-ancestor "refs/remotes/origin/$default" $script:BaseFrom *> $null }
         if ($LASTEXITCODE -eq 0) {
             $script:BaseName = $default
             $script:BaseWhy  = 'the default branch'
@@ -670,7 +701,7 @@ function Resolve-Base {
 
     $best = ''; $bestN = -1; $tie = $false
     foreach ($alt in $pool) {
-        $n = [int]((git rev-list --count "refs/remotes/origin/$alt..HEAD") | Select-Object -First 1)
+        $n = [int]((git rev-list --count "refs/remotes/origin/$alt..$($script:BaseFrom)") | Select-Object -First 1)
         if ($bestN -lt 0 -or $n -lt $bestN) { $best = $alt; $bestN = $n; $tie = $false }
         elseif ($n -eq $bestN) { $tie = $true }
     }
@@ -716,7 +747,7 @@ function Test-CutFrom {
     foreach ($other in (Get-LongLivedBranches)) {
         if ($other -eq $script:BaseName) { continue }
         if (-not (Test-RemoteRef $other)) { continue }
-        $fork = (Invoke-Quiet { git merge-base HEAD "refs/remotes/origin/$other" 2>$null }) | Select-Object -First 1
+        $fork = (Invoke-Quiet { git merge-base $script:BaseFrom "refs/remotes/origin/$other" 2>$null }) | Select-Object -First 1
         if ($LASTEXITCODE -ne 0 -or -not $fork) { continue }
         Invoke-Quiet { git merge-base --is-ancestor $fork "refs/remotes/origin/$($script:BaseName)" *> $null }
         if ($LASTEXITCODE -eq 0) { continue }
@@ -737,6 +768,7 @@ function Test-CutFrom {
 $script:ClaimSha     = ''
 $script:ClaimSubject = ''
 $script:ClaimBody    = ''
+$script:ClaimAuthor  = ''
 $script:ScopeText    = ''
 $script:ClaimTouches = ''
 $script:Commits      = 0
@@ -951,6 +983,49 @@ function Assert-GithubRoute {
     }
 }
 
+# Stops unless you created the branch whose tip is $Tip, any name git resolves to a commit.
+# The claim commit is the first commit off the base branch, and its author is the owner;
+# a branch from before the workflow has no claim commit, and its first commit is read the
+# same way. Sets Claim*. Preflight and cleanup both call it, so neither merges nor deletes
+# a branch the other would refuse.
+function Test-Owner {
+    param([string]$Tip)
+    $meName  = (git config user.name)  | Select-Object -First 1
+    $meEmail = (git config user.email) | Select-Object -First 1
+
+    if (-not $meName -or -not $meEmail) {
+        Stop-Now 'your git identity is not set' @(
+            'the claim-commit author check cannot run without it:',
+            '  git config --global user.name "Your Name"',
+            '  git config --global user.email "you@example.com"')
+    }
+
+    $script:ClaimSha = @(git rev-list --reverse --topo-order "origin/$($script:BaseName)..$Tip") | Select-Object -First 1
+    if (-not $script:ClaimSha) {
+        Stop-Now 'cannot tell who created this branch' @(
+            "origin/$($script:BaseName) ($($script:BaseWhy)) already contains its tip:",
+            "  $(git log -1 --format='%h %s' $Tip)",
+            'so there is no claim commit to read the owner from, and this script does not guess.',
+            'If the base is wrong, name it with -Base. If you know the branch is yours, git deletes',
+            'a branch the base contains without being forced:  git branch -d <branch>')
+    }
+    $script:ClaimSubject = (git log -1 --format=%s $script:ClaimSha) | Select-Object -First 1
+    $script:ClaimBody    = (git log -1 --format=%B $script:ClaimSha) -join "`n"
+    $script:ClaimAuthor  = (git log -1 --format='%an <%ae>' $script:ClaimSha) | Select-Object -First 1
+
+    # -cne: bash compares the same two strings case-sensitively.
+    $me = "$meName <$meEmail>"
+    if ($script:ClaimAuthor -cne $me) {
+        Stop-Now 'you did not create this branch' @(
+            "the claim commit was written by $($script:ClaimAuthor)",
+            "you are $me",
+            "the claim commit is the first commit after origin/$($script:BaseName) ($($script:BaseWhy))",
+            '',
+            "finishing someone else's work is their decision and their timing - they may know",
+            'something about it that you do not. Tell them it looks ready and wait')
+    }
+}
+
 function Invoke-Preflight {
     $script:CurSection = 1
     Write-Head 'Preflight'
@@ -1009,32 +1084,7 @@ function Invoke-Preflight {
             'there is nothing here to finish')
     }
 
-    # The claim commit is the first commit off the base branch.
-    $script:ClaimSha     = @(git rev-list --reverse --topo-order "origin/$($script:BaseName)..HEAD")[0]
-    $script:ClaimSubject = (git log -1 --format=%s $script:ClaimSha) | Select-Object -First 1
-    $script:ClaimBody    = (git log -1 --format=%B $script:ClaimSha) -join "`n"
-
-    $claimAuthor = (git log -1 --format='%an <%ae>' $script:ClaimSha) | Select-Object -First 1
-    $meName  = (git config user.name)  | Select-Object -First 1
-    $meEmail = (git config user.email) | Select-Object -First 1
-
-    if (-not $meName -or -not $meEmail) {
-        Stop-Now 'your git identity is not set' @(
-            'the claim-commit author check cannot run without it:',
-            '  git config --global user.name "Your Name"',
-            '  git config --global user.email "you@example.com"')
-    }
-
-    $me = "$meName <$meEmail>"
-    if ($claimAuthor -ne $me) {
-        Stop-Now 'you did not create this branch' @(
-            "the claim commit was written by $claimAuthor",
-            "you are $me",
-            "the claim commit is the first commit after origin/$($script:BaseName) ($($script:BaseWhy))",
-            '',
-            "finishing someone else's work is their decision and their timing - they may know",
-            'something about it that you do not. Tell them it looks ready and wait')
-    }
+    Test-Owner 'HEAD'
 
     $script:ScopeText = if ($Scope) { $Scope } else { Get-ClaimField 'Scope' }
     $script:ClaimTouches = Get-ClaimField 'Touches'
@@ -1084,7 +1134,7 @@ function Invoke-Preflight {
     foreach ($n in $script:BaseNotes) { Write-Action ("note          {0}" -f $n) }
     Write-Fine ("commits       {0} ahead of origin/{1}" -f $script:Commits, $script:BaseName)
     Write-Fine ("claim         {0}" -f $script:ClaimSubject)
-    Write-Fine ("author        {0}" -f $claimAuthor)
+    Write-Fine ("author        {0}" -f $script:ClaimAuthor)
     if ($script:GhLogin) { Write-Fine ("github        {0}" -f $script:GhLogin) }
     if ($script:InWorktree) {
         Write-Fine ("worktree      {0}" -f $script:Root)
@@ -1832,13 +1882,12 @@ function Merge-PullRequest {
     $rc = $LASTEXITCODE
     $merged = Get-GhOutput $out | Select-Object -First 1
     # Both stops below end the same way: the merge is done either way, and what the
-    # operator does next is the same read and the same cleanup run.
+    # operator does next is the same cleanup run, which proves for itself what landed.
     $tail = @(
-        'Nothing has been deleted, and nothing will be until the log confirms the work landed.',
-        'Read the squashed commit off the log and finish the cleanup with it:',
+        'Nothing has been deleted. Confirm the squashed commit is on the log, then finish:',
         '',
         "  git log --oneline -5 origin/$($script:BaseName)",
-        "  .\scripts\finish.ps1 -Cleanup -Branch $($script:BranchName) -Sha <commit>")
+        "  .\scripts\finish.ps1 -Cleanup -Branch $($script:BranchName) -Base $($script:BaseName)")
 
     if ($rc -ne 0) {
         $ghSaid = Get-GhError $out
@@ -1854,12 +1903,16 @@ function Merge-PullRequest {
             @('gh answered, and the answer held no merge commit.') + $tail)
     }
 
-    Confirm-Landed $script:SquashSha
+    Confirm-OnBase $script:SquashSha
+    $script:MergedHead = $headOid
 }
 
 # ------------------------------------------------------------ section 6: clean up
 
-function Confirm-Landed {
+# Stops unless the squashed commit is on the base. It says that commit is there and nothing
+# about any branch: every commit already on the base passes. Confirm-Landed is the proof
+# cleanup rests on.
+function Confirm-OnBase {
     param([string]$CommitSha)
 
     # `git merge-base --is-ancestor` exits non-zero both for "not an ancestor" and for a
@@ -1888,6 +1941,192 @@ function Confirm-Landed {
     $short = (git rev-parse --short $CommitSha) | Select-Object -First 1
     Write-Good "confirmed $short is on origin/$($script:BaseName)"
     foreach ($l in @(git log --oneline -3 "origin/$($script:BaseName)")) { Write-Host ("    {0}" -f $l) }
+}
+
+$script:LocalTip     = ''   # what refs/heads/<branch> names here, empty when there is no local branch
+$script:RemoteTip    = ''   # what the branch is on origin, empty when origin does not have it
+$script:MergedHead   = ''   # the branch commit a merged pull request squashed, when gh named one
+$script:UnlandedFrom = ''   # the newest commit whose successors undo work the base holds
+
+# Reads both tips of a branch, origin's from origin itself. An origin that cannot be read
+# is a stop: unknown is not gone.
+function Read-Tips {
+    param([string]$Name)
+    $script:LocalTip = "$(@(Invoke-Quiet { git rev-parse --verify -q "refs/heads/$Name^{commit}" 2>$null }) | Select-Object -First 1)"
+
+    $out = @(Invoke-Quiet { git ls-remote origin "refs/heads/$Name" 2>&1 })
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Now "origin could not be read to say whether it still has $Name" ((Format-GitSaid (Get-GitSaid $out)) + @(
+            'the remote branch may hold commits nobody here has seen, so nothing is deleted on a',
+            'guess. Fix the connection and re-run'))
+    }
+    $script:RemoteTip = ''
+    foreach ($l in $out) {
+        $sha, $ref = "$l" -split "`t"
+        if ($ref -ceq "refs/heads/$Name") { $script:RemoteTip = $sha }
+    }
+    if (-not $script:RemoteTip) { return }
+
+    Invoke-Quiet { git cat-file -e "$($script:RemoteTip)^{commit}" *> $null }
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Now "origin/$Name holds a commit this checkout does not have" @(
+            "  commit  $($script:RemoteTip)",
+            'someone pushed it after the fetch above, or this clone does not fetch that branch.',
+            'Fetch it, then re-run:',
+            '',
+            "  git fetch origin $Name")
+    }
+}
+
+# Returns the tree that merging $Theirs into $Ours gives, and nothing where they conflict.
+# Every merge driver this repository configures, and the built-in union one, is replaced by
+# one that conflicts: a driver that keeps one side answers "nothing would change" for work
+# that never landed.
+function Get-MergedTree {
+    param([string]$Ours, [string]$Theirs)
+    $over = @('-c', 'merge.union.driver=false')
+    foreach ($driver in @(Invoke-Quiet { git config --name-only --get-regexp '^merge\..*\.driver$' 2>$null })) {
+        $over += @('-c', "$driver=false")
+    }
+    $out = @(Invoke-Quiet { git @over merge-tree --write-tree $Ours $Theirs 2>$null })
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return "$($out[0])"
+}
+
+# True when merging $Tip into the base would change nothing. A squash gives the work a new
+# SHA, so the content is what is compared.
+function Test-ContentOnBase {
+    param([string]$Tip)
+    $tree = Get-MergedTree "origin/$($script:BaseName)" $Tip
+    if (-not $tree) { return $false }
+    return ($tree -eq ((git rev-parse "origin/$($script:BaseName)^{tree}") | Select-Object -First 1))
+}
+
+# True when no commit on $Tip takes back work the base holds. Test-ContentOnBase alone
+# misses that: against the fork point, a line changed and then changed back reads as never
+# touched. So the branch's own steps are replayed onto the base from each of its commits.
+function Test-NothingUndone {
+    param([string]$Tip)
+    $want = (git rev-parse "origin/$($script:BaseName)^{tree}") | Select-Object -First 1
+    $fork = @(Invoke-Quiet { git merge-base "origin/$($script:BaseName)" $Tip 2>$null }) | Select-Object -First 1
+    if (-not $fork) { return $false }
+    $steps = @(Invoke-Quiet { git rev-list --topo-order --ancestry-path "$fork..$Tip" 2>$null })
+    if ($LASTEXITCODE -ne 0) { return $false }
+    foreach ($c in $steps) {
+        if ($c -eq $Tip) { continue }
+        # A commit holding the base's files with $c as its only parent makes $c the fork point.
+        $ours = @(Invoke-Quiet { git commit-tree $want -p $c -m 'finish: probe' 2>$null }) | Select-Object -First 1
+        if (-not $ours) { return $false }
+        if ((Get-MergedTree $ours $Tip) -ne $want) { $script:UnlandedFrom = $c; return $false }
+    }
+    return $true
+}
+
+# True when the pull request gh named merged commit $Tip, as its head or on the way to it.
+function Test-InMergedHead {
+    param([string]$Tip)
+    if (-not $script:MergedHead) { return $false }
+    Invoke-Quiet { git merge-base --is-ancestor $Tip $script:MergedHead *> $null }
+    return ($LASTEXITCODE -eq 0)
+}
+
+# Returns the commits on $Tip that are not proven to have landed, newest first: those after
+# the commit the pull request merged, or else after the newest one whose content landed.
+function Get-UnlandedCommits {
+    param([string]$Tip)
+    $from = $script:UnlandedFrom
+    if (-not $from -and $script:MergedHead -and $script:MergedHead -ne $Tip) {
+        Invoke-Quiet { git merge-base --is-ancestor $script:MergedHead $Tip *> $null }
+        if ($LASTEXITCODE -eq 0) { $from = $script:MergedHead }
+    }
+    if (-not $from) {
+        foreach ($c in @(git rev-list --first-parent "origin/$($script:BaseName)..$Tip")) {
+            if ($c -eq $Tip) { continue }
+            if (Test-ContentOnBase $c) { $from = $c; break }
+        }
+    }
+    $not = @("origin/$($script:BaseName)")
+    if ($from) { $not += $from }
+    $lines = @(git log -20 --format='  %h %s' $Tip --not @not)
+    $total = [int]((git rev-list --count $Tip --not @not) | Select-Object -First 1)
+    if ($total -gt 20) { $lines += "  and $($total - 20) more" }
+    return $lines
+}
+
+# Stops unless the content of commit $Tip is on the base. $Name names the branch for people.
+function Confirm-TipLanded {
+    param([string]$Tip, [string]$Name)
+    $script:UnlandedFrom = ''
+    if (Test-ContentOnBase $Tip) {
+        # A commit the pull request merged landed as it stands, so only one it did not merge
+        # can have undone anything since.
+        if ((Test-InMergedHead $Tip) -or (Test-NothingUndone $Tip)) { return }
+    }
+    $short = (git rev-parse --short $Tip) | Select-Object -First 1
+    Stop-Now "$Name holds work that is not proven to be on origin/$($script:BaseName)" (
+        @('these commits are not proven to have landed:') + @(Get-UnlandedCommits $Tip) + @(
+        '',
+        "Applying them to origin/$($script:BaseName) would change it or conflict, so deleting the branch could",
+        'destroy them. New work lands through its own pull request.',
+        '',
+        "This also fires when origin/$($script:BaseName) has edited the same lines since the work landed: the",
+        'two read alike from here. Have someone look at what the branch still changes:',
+        '',
+        "  git diff origin/$($script:BaseName)...$short",
+        '',
+        'Once they have, and the work is there, delete the branch by hand'))
+}
+
+# Everything that must hold before cleanup deletes a branch: both tips can be read, every
+# tip is yours, and the content of every tip is on the base. It changes nothing, and
+# nothing is changed before it.
+function Confirm-Landed {
+    param([string]$BranchRef)
+    Read-Tips $BranchRef
+    $tips = @(@($script:LocalTip, $script:RemoteTip) | Where-Object { $_ } | Select-Object -Unique)
+    if ($tips.Count -eq 0) {
+        Stop-Now "there is no branch called $BranchRef, here or on origin" @(
+            'there is nothing to clean up. Check the name:  git branch --all')
+    }
+
+    foreach ($t in $tips) { Test-Owner $t }
+
+    # Every commit on it is empty, so the content checks below would pass with nothing to
+    # check: this is a claim whose work has not started.
+    $touched = @(git log --format= --name-only @tips --not "origin/$($script:BaseName)" | Where-Object { $_ })
+    if ($touched.Count -eq 0 -and -not (Test-InMergedHead $tips[0])) {
+        Stop-Now "$BranchRef holds a claim and no work" @(
+            'none of its commits changes a file, so nothing on it can be shown to have landed.',
+            'If the claim is abandoned, delete the branch by hand')
+    }
+
+    foreach ($t in $tips) {
+        if ($t -eq $script:LocalTip) { Confirm-TipLanded $t "the local branch $BranchRef" }
+        else { Confirm-TipLanded $t "origin/$BranchRef" }
+    }
+    Write-Good "confirmed the content of $BranchRef is on origin/$($script:BaseName)"
+}
+
+# Stops when the local or remote tip, whichever $Which names, is not the commit
+# Confirm-Landed proved. A tip that has gone holds nothing to lose.
+function Confirm-Unmoved {
+    param([string]$BranchRef, [string]$Which)
+    if ($Which -eq 'local') {
+        $was = $script:LocalTip
+        $now = "$(@(Invoke-Quiet { git -C $script:Primary rev-parse --verify -q "refs/heads/$BranchRef^{commit}" 2>$null }) | Select-Object -First 1)"
+    }
+    else {
+        $was = $script:RemoteTip
+        Read-Tips $BranchRef
+        $now = $script:RemoteTip
+    }
+    if ($now -and $now -ne $was) {
+        $had = if ($was) { $was } else { '(no branch)' }
+        Stop-Now "the $Which branch $BranchRef moved while this was running" @(
+            "  proven to have landed  $had",
+            "  there                  $now",
+            'it was not deleted. Re-run -Cleanup, which reads the new commits')
+    }
 }
 
 $script:SimulatedSwitch = $false
@@ -2143,20 +2382,27 @@ function Remove-RemoteBranch {
 
 function Invoke-Cleanup {
     $script:CurSection = 6
-    Write-Head 'Cleaning up'
 
     # $target, not $branch: case-insensitive names mean a local $branch would be the
     # $Branch parameter itself.
-    $target = if ($Branch) { $Branch } else { $script:BranchName }
+    $target = $script:BranchName
+
+    Write-Head 'Confirming the work landed'
+    Confirm-Landed $target
 
     $primaryHead = (git -C $script:Primary symbolic-ref -q --short HEAD) | Select-Object -First 1
-    if ($primaryHead -eq $target) {
+    $onBranch = ($primaryHead -eq $target)
+    if ($onBranch) {
         $dirty = @(git -C $script:Primary status --porcelain)
         if ($dirty.Count -gt 0) {
             Stop-Now "the primary checkout is on $target and has uncommitted changes" @(
                 'the branch cannot be deleted while it is checked out, and this script will not',
                 'stash or discard anything to make that possible. Decide what those changes are for')
         }
+    }
+
+    Write-Head 'Cleaning up'
+    if ($onBranch) {
         $rc = Invoke-Mutating 'git' @('-C', $script:Primary, 'switch', $script:BaseName)
         if ($rc -ne 0) { Stop-Now "could not switch the primary checkout to $($script:BaseName)" }
         # A dry run printed the switch without making it. Plan the rest as the real run
@@ -2164,9 +2410,11 @@ function Invoke-Cleanup {
         if ($DryRun) { $script:SimulatedSwitch = $true }
     }
 
+    Confirm-Unmoved $target 'remote'
     Remove-RemoteBranch $target
     [void](Remove-WorktreeFor $target)
     Update-LocalBase
+    Confirm-Unmoved $target 'local'
     Remove-LocalBranch $target
 }
 
@@ -2217,6 +2465,7 @@ try {
         Write-Host 'Nothing else that changes anything will be executed.' -ForegroundColor Yellow
     }
 
+    Test-GitVersion
     Get-RepoContext
 
     if ($script:Stage -eq 'cleanup') {
@@ -2228,37 +2477,50 @@ try {
             exit 2
         }
         $script:CurSection = 6
-        Resolve-Base
-        Import-Capabilities
-
         Invoke-FetchAll
 
-        # $landed, not $sha: case-insensitive names mean a local $sha would be the $Sha
-        # parameter itself.
-        $landed = $Sha
-        $ghSaid = ''
-        if (-not $landed -and $script:CapGh -eq 1) {
-            $out = @(Invoke-Quiet { gh pr view $script:BranchName --json mergeCommit --jq '.mergeCommit.oid' 2>&1 })
-            $landed = Get-GhOutput $out | Select-Object -First 1
-            $ghSaid = Get-GhError $out
+        # The base is resolved from the branch being deleted, not from whatever this checkout
+        # is on, so the claim and the content are read against the base that branch was cut from.
+        Read-Tips $script:BranchName
+        if ($script:LocalTip) { $script:BaseFrom = $script:LocalTip }
+        elseif ($script:RemoteTip) { $script:BaseFrom = $script:RemoteTip }
+        Resolve-Base
+        if (-not (Test-RemoteRef $script:BaseName)) {
+            Stop-Now "origin/$($script:BaseName) does not exist" @(
+                'name the base branch with DEFAULT_BASE in scripts/workflow.conf')
         }
-        if (-not $landed -or $landed -eq 'null') {
-            $why = @('there is no pull request for it with a merge commit, and no -Sha was given.')
-            if ($ghSaid) { $why += "gh said: $ghSaid" }
-            Stop-Now 'cannot confirm this branch was merged' ($why + @(
-                'Nothing has been deleted and nothing will be: section 9 does not allow deleting a',
-                'branch until the log has confirmed the work landed.',
-                '',
-                'If you know the squashed commit, name it:  -Sha <commit>'))
+        if (Test-BaseBranch $script:BranchName) {
+            Stop-Now "$($script:BranchName) is a base branch" @(
+                'cleanup deletes a finished feature branch, and never a branch work lands on')
         }
-        if (-not (Test-SafeRef $landed)) {
-            Write-Host "not a valid commit: $landed" -ForegroundColor Red
-            exit 2
+        Test-CutFrom
+        Import-Capabilities
+
+        # Neither -Sha nor what gh answers proves anything about this branch. -Sha is checked
+        # and reported; gh supplies the commit its pull request merged, which narrows what
+        # Confirm-Landed has to replay and which commits a stop names.
+        if ($Sha) {
+            if (-not (Test-SafeRef $Sha)) {
+                Write-Host "not a valid commit: $Sha" -ForegroundColor Red
+                exit 2
+            }
+            $script:SquashSha = $Sha
+        }
+        elseif ($script:CapGh -eq 1) {
+            # Two plain fields and no quotes in the filter: Windows PowerShell 5.1 strips
+            # embedded quotes from native arguments.
+            $out = @(Invoke-Quiet { gh pr view $script:BranchName --json 'mergeCommit,headRefOid' --jq 'select(.mergeCommit != null) | [.mergeCommit.oid, .headRefOid] | @tsv' 2>&1 })
+            $prMerge, $prHead = "$(Get-GhOutput $out | Select-Object -First 1)" -split "`t"
+            if ((Test-SafeRef $prMerge) -and (Test-SafeRef $prHead)) {
+                $script:SquashSha  = $prMerge
+                $script:MergedHead = $prHead
+            }
+        }
+        if ($script:SquashSha) {
+            Write-Head 'Confirming the squashed commit'
+            Confirm-OnBase $script:SquashSha
         }
 
-        Write-Head 'Confirming the work landed'
-        Confirm-Landed $landed
-        $script:SquashSha = $landed
         Invoke-Cleanup
 
         Write-Head 'Done'
