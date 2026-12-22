@@ -43,7 +43,22 @@ no-claim-with-scope       | live | unclaimed                    | --scope "a tok
 not-your-claim            | live | theirs                       | | 1 | same | you did not create this branch | Bob Example <bob@example.com> |
 secret                    | live | claimed secret               | | 1 | same | an added line looks like a credential | src/key.txt:1 |
 gh-login-unreadable       | live | claimed gh-user-fails        | | 1 | same | gh could not read your GitHub login | gh said: HTTP 403 |
+secret-ordinary-code      | live | claimed ordinary-code        | | 0 | same | | No findings. That is not an approval |
+secret-literals           | live | claimed literals             | | 0 | same | | 5 added line(s) assign what reads as a literal credential | lists-literals text-hidden
+secret-tokens             | live | claimed vendor-tokens        | | 1 | same | an added line looks like a credential | rotate it if it was ever pushed | lists-tokens text-hidden
 two-stages                | live | claimed                      | --pr --merge | 2 | same | | two stage flags given |
+
+# ---- arguments. A row that must not run is one that would otherwise push or report
+help                      | live | claimed                      | -h | 0 | same | | WHAT THE BARE RUN GUARANTEES |
+usage-force               | live | claimed                      | --force | 2 | same | | unknown argument: - |
+usage-stray               | live | claimed                      | stray | 2 | same | | unknown argument: stray |
+usage-stray-after-stage   | live | claimed unpushed             | --pr "foo" --dry-run | 2 | same | | unknown argument: foo |
+usage-abbreviated         | live | claimed                      | --dry | 2 | same | | unknown argument: - |
+usage-abbreviated-value   | live | claimed unpushed             | --pr --test "ran the suite" | 2 | same | | unknown argument: - |
+usage-common-parameter    | live | claimed                      | --verbose | 2 | same | | unknown argument: - |
+usage-no-value            | live | claimed unpushed             | --pr --testing | 2 | same | | esting needs a value |
+usage-flag-as-value       | live | claimed unpushed             | --pr --testing --dry-run | 2 | same | | esting needs a value |
+value-with-a-dash         | live | claimed unpushed             | --pr --testing "-x ran" | 0 | moved | | Testing:  -x ran | pushed
 
 # ---- --pr
 pr-dry-run                | live | claimed                      | --pr --dry-run --testing "ran the suite" | 0 | same | | dry run complete |
@@ -54,6 +69,11 @@ pr-unacknowledged         | live | claimed flagged              | --pr --testing
 pr-acknowledges-one       | live | claimed flagged              | --pr --testing "ran the suite" --acknowledge "package-lock.json" | 1 | same | some changed files need a decision before this opens a pull request | .vscode/settings.json |
 pr-acknowledges-unflagged | live | claimed flagged              | --pr --testing "ran the suite" --acknowledge "src/bucket.txt" | 2 | same | | names a path this run did not flag: src/bucket.txt |
 pr-acknowledged           | live | claimed flagged              | --pr --testing "ran the suite" --acknowledge ".vscode/settings.json,package-lock.json" | 0 | moved | | | pushed pr-open acknowledged
+pr-literals               | live | claimed literals             | --pr --testing "ran the suite" | 1 | same | some changed files need a decision before this opens a pull request | secret:src/app.txt:3 | text-hidden
+pr-acknowledges-literals  | live | claimed literals             | --pr --testing "ran the suite" --acknowledge "secret:conf/é app.ini:1,secret:src/app.txt:1,secret:src/app.txt:3,secret:src/app.txt:4,secret:src/app.txt:5" | 0 | moved | | | pushed pr-open acknowledged-literals text-hidden
+pr-acknowledges-other-line | live | claimed literals            | --pr --testing "ran the suite" --acknowledge "secret:src/app.txt:2" | 2 | same | | did not flag: secret:src/app.txt:2 | text-hidden
+pr-acknowledges-nothing   | live | claimed                      | --pr --testing "ran the suite" --acknowledge "secret:src/bucket.txt:1" | 2 | same | | Nothing was flagged this run |
+pr-acknowledges-token     | live | claimed vendor-tokens        | --pr --testing "ran the suite" --acknowledge ".env,secret:src/keys.txt:1,secret:src/keys.txt:11" | 1 | same | an added line looks like a credential | | lists-tokens text-hidden
 pr-conflict               | live | claimed conflict             | --pr --testing "ran the suite" | 1 | same | the merge conflicts | src/limits.txt |
 pr-pushes-commits         | live | claimed unpushed             | --pr --testing "ran the suite" | 0 | moved | | | pushed pr-open
 pr-draft                  | live | claimed                      | --pr --draft --testing "ran the suite" | 0 | moved | | | pushed pr-draft
@@ -145,6 +165,10 @@ claim-bad-name            | live | cloned                       | claim --claim 
 claim-bad-type            | live | cloned                       | claim --claim feature/limits --scope "Limits." --touches "src/*" --split no | 2 | same | | does not start with a type |
 claim-bad-base            | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no --base release | 2 | same | | release is not a base for feat/ branches |
 claim-prose-touches       | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "the api layer" --split no | 2 | same | | not a path or a glob: the api layer |
+claim-help                | live | cloned                       | claim -h | 0 | same | | WHAT THE BARE RUN GUARANTEES |
+claim-scope-flag-as-value | live | cloned                       | claim --claim {BRANCH} --touches "src/*" --split no --scope --dry-run | 2 | same | | cope needs a value |
+claim-split-flag-as-value | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split --dry-run | 2 | same | | plit needs a value |
+claim-abbreviated         | live | cloned                       | claim --claim {BRANCH} --scope "Limits." --touches "src/*" --split no --dry | 2 | same | | unknown argument: - |
 claim-without-scope       | live | cloned                       | claim --claim {BRANCH} --touches "src/*" --split no | 2 | same | | <one or two sentences, on one line> |
 claim-unknown-flag        | live | cloned                       | claim --nope | 2 | same | | unknown argument: |
 claim-stray-word          | live | cloned                       | claim {BRANCH} | 2 | same | | unknown argument: feat/api-rate-limiting |

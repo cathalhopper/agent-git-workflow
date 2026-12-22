@@ -56,9 +56,10 @@ function Initialize-Runner {
 }
 
 # Runs one step's command as a user would, from the box's directory, keeping stdout and
-# stderr apart. Returns the exit code.
+# stderr apart. Returns the exit code. $Typed is the command as typed at a prompt, for what
+# -File cannot say; without it the step's own arguments go through -File.
 function Invoke-ScriptUnderTest {
-    param([Parameter(Mandatory)][string]$Box)
+    param([Parameter(Mandatory)][string]$Box, [string]$Typed = '')
 
     $saved = @{}
     Get-ChildItem Env: | ForEach-Object { $saved[$_.Name] = $_.Value }
@@ -79,7 +80,11 @@ function Invoke-ScriptUnderTest {
         $env:PATH = $script:PathFirst + [System.IO.Path]::PathSeparator + $env:PATH
 
         $name = Get-Content -LiteralPath "$Box/script"
-        if ($script:OnWindows) {
+        if ($Typed) {
+            $said = @('' | & $script:Shell -NoProfile -NonInteractive -ExecutionPolicy Bypass `
+                -Command "$Typed; exit `$LASTEXITCODE" 2>&1)
+        }
+        elseif ($script:OnWindows) {
             $arguments = @(Get-Content -Encoding UTF8 -LiteralPath "$Box/args")
             $said = @('' | & $script:Shell -NoProfile -NonInteractive -ExecutionPolicy Bypass `
                 -File "./scripts/$name.ps1" @arguments 2>&1)

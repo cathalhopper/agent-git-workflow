@@ -2,7 +2,7 @@
 
 After reading this you can run the claim and finish scripts against throwaway repositories in either shell, and add a scenario for a behaviour you changed.
 
-`scenarios.txt` is one table of setups, commands and expected outcomes. `finish.bats` runs every row through `scripts/finish.sh`, or `scripts/claim.sh` where its arguments start with the word `claim`, and `finish.Tests.ps1` runs the same rows through the PowerShell halves. A row that passes in both is the proof that the two halves behave identically there.
+`scenarios.txt` is one table of setups, commands and expected outcomes. `finish.bats` runs every row through `scripts/finish.sh`, or `scripts/claim.sh` where its arguments start with the word `claim`, and `finish.Tests.ps1` runs the same rows through the PowerShell halves. A row that passes in both is the proof that the two halves behave identically there. `finish.Tests.ps1` also types commands at a prompt, for the arguments a command line cannot pass.
 
 This directory belongs to this repository. It is not part of what `ADOPTING.md` copies.
 
@@ -28,7 +28,7 @@ $env:TEST_ONLY = 'cleanup'; Invoke-Pester tests/finish.Tests.ps1 -Output Detaile
 
 The PowerShell run uses bash to build and judge the repositories, on Windows the Git Bash that comes with git. It tests the PowerShell it runs in; `TEST_POWERSHELL` names another.
 
-A failure prints each expectation that did not hold, what the script said, and every call `gh` received. `TEST_KEEP=1` keeps the repositories and prints where they are. `TEST_SCRIPTS_DIR` tests another copy of `scripts/`. `TEST_SHARD=1/3` runs every third scenario, and `TEST_ONLY='^(claim|race)'` the ones whose id matches a regular expression. Pester's own name filters see `<Id>` rather than the id, and match nothing.
+A failure prints each expectation that did not hold, what the script said, and every call `gh` received. `TEST_KEEP=1` keeps the repositories and prints where they are. `TEST_SCRIPTS_DIR` tests another copy of `scripts/`. `TEST_SHARD=1/3` runs every third scenario, and `TEST_ONLY='^(claim|race)'` the ones whose id matches a regular expression. The commands typed at a prompt run in the first shard, and not under `TEST_ONLY`. Pester's own name filters see `<Id>` rather than the id, and match nothing.
 
 Nothing here reaches GitHub, your git configuration or your `gh` login.
 
