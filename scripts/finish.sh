@@ -472,11 +472,16 @@ run() {
 # flag is ever built from a variable anywhere in this file - variables only ever occupy
 # value positions, passed as discrete arguments. There is no eval and no command built
 # by string concatenation.
+#
+# The characters are spelled out because a range such as A-Z in a case pattern follows the
+# locale's collation. No pipe into grep -q: it exits at the first match, and under pipefail
+# the SIGPIPE that gives the writer reads as a refusal.
 safe_ref() {
   case "$1" in
-    ''|-*|*..*|*' '*) return 1 ;;
+    ''|-*|*..*) return 1 ;;
+    *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-]*) return 1 ;;
   esac
-  printf '%s' "$1" | grep -qE '^[A-Za-z0-9._/-]+$'
+  return 0
 }
 
 safe_title() {
@@ -888,7 +893,7 @@ preflight() {
   CUR_SECTION=1
   section 'Preflight'
 
-  git remote | grep -qx origin || stop \
+  git remote get-url origin >/dev/null 2>&1 || stop \
     'there is no remote called origin' \
     'this script talks to origin by name, as the whole document does'
 
@@ -1186,7 +1191,7 @@ scan_scaffolding() {
     local n
     n=$(printf '%s\n' "$hits" | wc -l | tr -d ' ')
     finding 'debug scaffolding' "$n added line(s) look like leftovers:"
-    printf '%s\n' "$hits" | head -12 | while IFS= read -r h; do plain "  $h"; done
+    printf '%s\n' "$hits" | sed -n '1,12p' | while IFS= read -r h; do plain "  $h"; done
   fi
 }
 

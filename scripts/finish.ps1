@@ -423,7 +423,7 @@ function Test-SafeRef {
     if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
     if ($Value.StartsWith('-')) { return $false }
     if ($Value -like '*..*') { return $false }
-    return ($Value -match '^[A-Za-z0-9._/-]+$')
+    return ($Value -cmatch '\A[A-Za-z0-9._/-]+\z')
 }
 
 function Test-SafeTitle {
@@ -952,8 +952,8 @@ function Invoke-Preflight {
     $script:CurSection = 1
     Write-Head 'Preflight'
 
-    $remotes = @(git remote)
-    if ($remotes -notcontains 'origin') {
+    Invoke-Quiet { git remote get-url origin *> $null }
+    if ($LASTEXITCODE -ne 0) {
         Stop-Now 'there is no remote called origin' @(
             'this script talks to origin by name, as the whole document does')
     }
