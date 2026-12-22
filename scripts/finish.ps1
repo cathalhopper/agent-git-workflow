@@ -77,7 +77,8 @@
       0  the stage completed. For a bare run: the checks ran. That is not an approval
       1  hard stop - a refusal fired or a command failed. Nothing further was attempted
       2  usage error
-      3  not yet, retryable - checks still running, or the pull request is behind
+      3  not yet, retryable - checks still running, the pull request is behind, or a merge
+         queue has it
 
     FLAGS
     Each is spelled in full, in any case. Anything else is a usage error.
@@ -353,6 +354,11 @@ function Stop-RetryLater {
         foreach ($line in ($d -split "`n")) { Write-Err ("         {0}" -f $line) }
     }
     Write-Err ''
+    if ($script:Ran.Count -gt 0) {
+        Write-Err 'Already done in this run, and not undone:' -ForegroundColor Yellow
+        foreach ($r in $script:Ran) { Write-Err ("  {0}" -f $r) }
+        Write-Err ''
+    }
     exit 3
 }
 
@@ -2164,6 +2170,11 @@ function Merge-PullRequest {
             'do not resolve conflicts in the GitHub web editor')
     }
 
+    # A required check that is running or failing blocks the merge too, and is the cause
+    # worth naming first: a running one is "not yet", and nothing below is. Everything
+    # BLOCKED that gets past it ends in one of the stops here.
+    if ($mergeState -eq 'BLOCKED') { Resolve-CheckState }
+
     if ($mergeState -eq 'BEHIND') {
         Stop-RetryLater "pull request #$($script:PrNumber) is behind $($script:BaseName)" @(
             'bring it up to date and push, then re-run:',
@@ -2181,11 +2192,16 @@ function Merge-PullRequest {
             'GitHub blocks the merge until they approve it. Make the changes on the branch, push',
             'them with -Pr, and ask the reviewer to look again')
     }
-    if ($mergeState -in @('BLOCKED', 'DIRTY')) {
+    if ($mergeState -eq 'DIRTY') {
         Stop-Now "GitHub reports the merge state as $mergeState" @(
             $script:PrUrl,
-            'something on the pull request is not satisfied, such as a required check that has not',
-            'passed. Look at it before merging')
+            'bring the branch up to date with -Pr, and look at the pull request before merging')
+    }
+    if ($mergeState -eq 'BLOCKED') {
+        Stop-Now "GitHub reports the merge state as $mergeState" @(
+            $script:PrUrl,
+            'no check that has reported is failing or running, and no review is what it names.',
+            'The pull request page says which rule is not satisfied. Look at it before merging')
     }
 
     # The title is GitHub's to hold and anyone's to edit, so it is checked here as -Title is
@@ -2227,36 +2243,57 @@ function Merge-PullRequest {
         return
     }
 
-    Invoke-FetchAll ' after the merge'
-
-    # The merge has happened by here, so a gh that failed and a gh that answered nothing
-    # are two different causes, and each is read rather than assumed. The bash twin reads
-    # the same two.
-    $out = @(Invoke-Quiet { gh pr view $script:PrNumber --json mergeCommit --jq '.mergeCommit.oid' 2>&1 })
+    # gh exits 0 as well where the base has a merge queue, or auto-merge took the request:
+    # the pull request is then only waiting to merge. So its state is read back, and nothing
+    # here says it merged on less. A gh that failed and a gh that answered nothing are two
+    # different causes, and each is read rather than assumed.
+    $out = @(Invoke-Quiet { gh pr view $script:PrNumber --json state,mergeCommit --jq '[.state, .mergeCommit.oid] | @tsv' 2>&1 })
     $rc = $LASTEXITCODE
-    $merged = Get-GhOutput $out | Select-Object -First 1
-    # Both stops below end the same way: the merge is done either way, and what the
-    # operator does next is the same cleanup run, which proves for itself what landed.
-    $tail = @(
-        'Nothing has been deleted. Confirm the squashed commit is on the log, then finish:',
-        '',
-        "  git log --oneline -5 $(Format-ShellWord "origin/$($script:BaseName)")",
-        "  .\scripts\finish.ps1 -Cleanup -Branch $(Format-ShellWord $script:BranchName) -Base $(Format-ShellWord $script:BaseName)")
+    $f = "$(Get-GhOutput $out | Select-Object -First 1)" -split "`t"
+    $after = $f[0]
+    # What finishes the job is the same cleanup run whichever way this ends, and it proves
+    # for itself what landed.
+    $cleanup = "  .\scripts\finish.ps1 -Cleanup -Branch $(Format-ShellWord $script:BranchName) -Base $(Format-ShellWord $script:BaseName)"
 
     if ($rc -ne 0) {
         $ghSaid = Get-GhError $out
         $why = @()
         if ($ghSaid) { $why += "gh said: $ghSaid" }
-        Stop-Now "gh could not read the merge commit for pull request #$($script:PrNumber)" (
-            $why + @('the squash merge itself went through.') + $tail)
+        Stop-Now "gh could not read pull request #$($script:PrNumber) back after the merge command" (
+            $why + @(
+                'the merge command was accepted, and whether the pull request has merged is not known.',
+                'Nothing has been deleted. Look at it, and once it has merged, finish:',
+                "  $($script:PrUrl)",
+                $cleanup))
     }
 
-    $script:SquashSha = $merged
-    if (-not $script:SquashSha -or $script:SquashSha -eq 'null') {
-        Stop-Now 'the pull request merged but GitHub did not report a merge commit' (
-            @('gh answered, and the answer held no merge commit.') + $tail)
+    if ($after -eq 'OPEN') {
+        Stop-RetryLater "pull request #$($script:PrNumber) was accepted for merging, and has not merged" @(
+            $script:PrUrl,
+            'GitHub merges it when its merge queue or auto-merge gets to it. Nothing was deleted.',
+            'Once it lands, finish:',
+            $cleanup)
     }
 
+    if ($after -ne 'MERGED') {
+        $what = if ($after) { $after } else { 'in no state gh named' }
+        Stop-Now "pull request #$($script:PrNumber) is $what after the merge command, not MERGED" @(
+            $script:PrUrl,
+            'nothing was deleted. Look at it before doing anything else')
+    }
+
+    $script:SquashSha = if ($f.Count -gt 1) { $f[1] } else { '' }
+    if (-not $script:SquashSha) {
+        Stop-Now 'the pull request merged but GitHub did not report a merge commit' @(
+            'gh answered, and the answer held no merge commit. Nothing has been deleted. Confirm the',
+            'squashed commit is on the log, then finish:',
+            '',
+            '  git fetch --prune origin',
+            "  git log --oneline -5 $(Format-ShellWord "origin/$($script:BaseName)")",
+            $cleanup)
+    }
+
+    Invoke-FetchAll ' after the merge'
     Confirm-OnBase $script:SquashSha
     $script:MergedHead = $headOid
 }

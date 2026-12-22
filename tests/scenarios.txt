@@ -102,14 +102,22 @@ merge-conflicting         | live | claimed pr pr-conflicting    | --merge | 1 | 
 merge-blocked             | live | claimed pr pr-blocked        | --merge | 1 | same | GitHub reports the merge state as BLOCKED | |
 merge-review-required     | live | claimed pr pr-review-required | --merge | 1 | same | pull request #1 is waiting for an approving review | https://github.com/acme/widget/pull/1 |
 merge-changes-requested   | live | claimed pr pr-changes-requested | --merge | 1 | same | a reviewer asked for changes on pull request #1 | https://github.com/acme/widget/pull/1 |
-merge-approved-blocked    | live | claimed pr pr-approved-blocked | --merge | 1 | same | GitHub reports the merge state as BLOCKED | a required check that has not |
+merge-approved-blocked    | live | claimed pr pr-approved-blocked | --merge | 1 | same | GitHub reports the merge state as BLOCKED | The pull request page says which rule |
+merge-blocked-pending     | live | claimed pr pr-pending pr-review-required | --merge | 3 | same | | Not yet: 1 of 2 checks are still running |
+merge-blocked-failing     | live | claimed pr pr-failing pr-review-required | --merge | 1 | same | 1 of 2 checks are failing | lint |
 merge-approved            | live | claimed pr pr-approved       | --merge | 0 | moved | | squash subject  feat: rate limiting on the public API (#1) | squashed branch-gone main-current
+merge-dirty               | live | claimed pr pr-dirty          | --merge | 1 | same | GitHub reports the merge state as DIRTY | bring the branch up to date |
 merge-behind              | live | claimed pr pr-behind         | --merge | 3 | same | | Not yet: pull request #1 is behind main |
 merge-checks-failing      | live | claimed pr pr-failing        | --merge | 1 | same | 1 of 2 checks are failing | lint |
 merge-checks-pending      | live | claimed pr pr-pending        | --merge | 3 | same | | Not yet: 1 of 2 checks are still running |
 merge-checks-missing      | live | claimed workflows pr pr-no-checks | --merge | 1 | same | this repository has workflows but the pull request has no check runs | |
 merge-no-ci               | live | claimed pr pr-no-checks      | --merge | 0 | moved | | none configured on this repository | squashed branch-gone main-current
-merge-commit-unreadable   | live | claimed pr merge-commit-unreadable | --merge | 1 | moved | gh could not read the merge commit for pull request #1 | Already done in this run | pr-merged squashed branch-kept
+merge-commit-unreadable   | live | claimed pr merge-commit-unreadable | --merge | 1 | moved | gh could not read pull request #1 back after the merge command | Already done in this run | pr-merged squashed branch-kept
+merge-commit-absent       | live | claimed pr merge-commit-absent | --merge | 1 | moved | the pull request merged but GitHub did not report a merge commit | git fetch --prune origin | branch-kept
+merge-closed-instead      | live | claimed pr merge-closes     | --merge | 1 | moved | pull request #1 is CLOSED after the merge command, not MERGED | Already done in this run | branch-kept
+merge-queued              | live | claimed pr merge-queue      | --merge | 3 | moved | | Not yet: pull request #1 was accepted for merging, and has not merged | only-queued branch-kept
+merge-queued              | live | +                           | --cleanup | 1 | same | the local branch feat/api-rate-limiting holds work that is not proven to be on origin/main | | branch-kept
+merge-queued              | live | queue-lands                 | --cleanup | 0 | moved | | | branch-gone main-current
 merge-keeps-the-base      | live | claimed pr base-moved        | --merge | 0 | moved | | | squashed base-work-kept branch-gone main-current
 merge-auto-delete         | live | claimed pr auto-delete       | --merge | 0 | moved | | remote branch already gone | squashed branch-gone main-current
 merge-locked-worktree     | live | claimed worktree locked pr   | --merge | 0 | moved | | it is locked | squashed worktree-kept local-branch-kept remote-branch-gone

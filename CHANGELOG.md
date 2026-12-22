@@ -27,6 +27,9 @@ The first numbered version.
 - Cleanup proves that a branch's content is on the base before it deletes anything.
 - The secret scan leaves ordinary code alone, and stops on known vendors' tokens.
 - `--merge` names a missing review, or one that asks for changes, when GitHub blocks the merge for it.
+- With a check still running, `--merge` exits 3, whether or not a ruleset requires the check.
+- `--merge` reads the pull request back. If a merge queue or auto-merge only accepted it, nothing is deleted and the run exits 3.
+- Usage errors exit 2 in both shells. Flags are spelled in full, and a flag is never taken as another flag's value.
 - Stops on a git older than 2.38.
 
 ### Adoption

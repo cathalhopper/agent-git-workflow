@@ -246,6 +246,10 @@ retry_later() {
   shift
   while [ $# -gt 0 ]; do printf '%s\n' "$1" | sed 's/^/         /' >&2; shift; done
   printf '\n' >&2
+  if [ -n "$RAN" ]; then
+    printf '%sAlready done in this run, and not undone:%s\n' "$YELLOW" "$RESET" >&2
+    printf '%s\n\n' "$RAN" | sed '/./s/^/  /' >&2
+  fi
   exit 3
 }
 
@@ -2074,6 +2078,11 @@ EOF
     'bring the branch up to date first:  ./scripts/finish.sh --pr --testing "..."' \
     'do not resolve conflicts in the GitHub web editor'
 
+  # A required check that is running or failing blocks the merge too, and is the cause worth
+  # naming first: a running one is "not yet", and nothing below is. Everything BLOCKED that
+  # gets past it ends in one of the stops here.
+  [ "$mergestate" != 'BLOCKED' ] || resolve_check_state
+
   case "$mergestate/$review" in
     BEHIND/*)
       retry_later \
@@ -2092,12 +2101,17 @@ EOF
         "$PR_URL" \
         'GitHub blocks the merge until they approve it. Make the changes on the branch, push' \
         'them with --pr, and ask the reviewer to look again' ;;
-    BLOCKED/*|DIRTY/*)
+    DIRTY/*)
       stop \
         "GitHub reports the merge state as $mergestate" \
         "$PR_URL" \
-        'something on the pull request is not satisfied, such as a required check that has not' \
-        'passed. Look at it before merging' ;;
+        'bring the branch up to date with --pr, and look at the pull request before merging' ;;
+    BLOCKED/*)
+      stop \
+        "GitHub reports the merge state as $mergestate" \
+        "$PR_URL" \
+        'no check that has reported is failing or running, and no review is what it names.' \
+        'The pull request page says which rule is not satisfied. Look at it before merging' ;;
   esac
 
   # The title is GitHub's to hold and anyone's to edit, so it is checked here as --title is
@@ -2138,39 +2152,56 @@ EOF
     return 0
   fi
 
-  fetch_all ' after the merge'
-
-  # The merge has happened by here, so this read is never allowed to end the run by itself:
-  # an abort here would take the stop's "Already done in this run" list with it, and the
-  # one thing the operator needs to know at this point is that the branch is merged. A gh
-  # that failed and a gh that answered nothing are two different causes, and each is read
-  # rather than assumed.
-  local merged gh_said rc=0
-  merged=$(gh pr view "$PR_NUMBER" --json mergeCommit --jq '.mergeCommit.oid' 2>"$ERR_FILE") || rc=$?
+  # gh exits 0 as well where the base has a merge queue, or auto-merge took the request: the
+  # pull request is then only waiting to merge. So its state is read back, and nothing here
+  # says it merged on less. This read is never allowed to end the run by itself: an abort
+  # would take the "Already done in this run" list with it. A gh that failed and a gh that
+  # answered nothing are two different causes, and each is read rather than assumed.
+  local after merged='' gh_said rc=0
+  after=$(gh pr view "$PR_NUMBER" --json state,mergeCommit \
+    --jq '[.state, (.mergeCommit.oid // "")] | @tsv' 2>"$ERR_FILE") || rc=$?
   gh_said=$(gh_error)
-  # Both stops below end the same way: the merge is done either way, and what the
-  # operator does next is the same cleanup run, which proves for itself what landed.
-  local tail
-  tail=$(printf '%s\n' \
-    'Nothing has been deleted. Confirm the squashed commit is on the log, then finish:' \
-    '' \
-    "  git log --oneline -5 $(shell_quote "origin/$BASE")" \
-    "  ./scripts/finish.sh --cleanup --branch $(shell_quote "$BRANCH") --base $(shell_quote "$BASE")")
+  IFS=$'\t' read -r after merged <<EOF
+$after
+EOF
+  # What finishes the job is the same cleanup run whichever way this ends, and it proves for
+  # itself what landed.
+  local cleanup
+  cleanup="  ./scripts/finish.sh --cleanup --branch $(shell_quote "$BRANCH") --base $(shell_quote "$BASE")"
 
   if [ "$rc" -ne 0 ]; then
     stop \
-      "gh could not read the merge commit for pull request #$PR_NUMBER" \
+      "gh could not read pull request #$PR_NUMBER back after the merge command" \
       ${gh_said:+"gh said: $gh_said"} \
-      'the squash merge itself went through.' \
-      "$tail"
+      'the merge command was accepted, and whether the pull request has merged is not known.' \
+      'Nothing has been deleted. Look at it, and once it has merged, finish:' \
+      "  $PR_URL" \
+      "$cleanup"
   fi
 
-  SQUASH_SHA="$merged"
-  [ -n "$SQUASH_SHA" ] && [ "$SQUASH_SHA" != 'null' ] || stop \
-    'the pull request merged but GitHub did not report a merge commit' \
-    'gh answered, and the answer held no merge commit.' \
-    "$tail"
+  [ "$after" != 'OPEN' ] || retry_later \
+    "pull request #$PR_NUMBER was accepted for merging, and has not merged" \
+    "$PR_URL" \
+    'GitHub merges it when its merge queue or auto-merge gets to it. Nothing was deleted.' \
+    'Once it lands, finish:' \
+    "$cleanup"
 
+  [ "$after" = 'MERGED' ] || stop \
+    "pull request #$PR_NUMBER is ${after:-in no state gh named} after the merge command, not MERGED" \
+    "$PR_URL" \
+    'nothing was deleted. Look at it before doing anything else'
+
+  SQUASH_SHA="$merged"
+  [ -n "$SQUASH_SHA" ] || stop \
+    'the pull request merged but GitHub did not report a merge commit' \
+    'gh answered, and the answer held no merge commit. Nothing has been deleted. Confirm the' \
+    'squashed commit is on the log, then finish:' \
+    '' \
+    '  git fetch --prune origin' \
+    "  git log --oneline -5 $(shell_quote "origin/$BASE")" \
+    "$cleanup"
+
+  fetch_all ' after the merge'
   confirm_on_base "$SQUASH_SHA"
   MERGED_HEAD="$headoid"
 }

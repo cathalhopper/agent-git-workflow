@@ -239,6 +239,7 @@ setup_pr_changes_requested() { pr_set '.mergeStateStatus = "BLOCKED" | .reviewDe
 setup_pr_approved_blocked()  { pr_set '.mergeStateStatus = "BLOCKED" | .reviewDecision = "APPROVED"'; }
 setup_pr_approved()    { pr_set '.reviewDecision = "APPROVED"'; }
 setup_pr_behind()      { pr_set '.mergeStateStatus = "BEHIND"'; }
+setup_pr_dirty()       { pr_set '.mergeStateStatus = "DIRTY"'; }
 setup_pr_conflicting() { pr_set '.mergeable = "CONFLICTING"'; }
 setup_pr_quoted_title() { pr_set '.title = "feat: a \"token\" bucket"'; }
 setup_pr_closed()      { pr_set '.state = "CLOSED"'; }
@@ -254,6 +255,15 @@ setup_landed() {
 
 # Any commit that was on main before the branch was cut.
 setup_old_commit() { set_var OLD "$(origin_git rev-list --max-parents=0 main)"; }
+
+# gh pr merge exits 0 and the pull request is only queued, or ends up closed.
+setup_merge_queue()  { gh_state '.mergeLeaves = "OPEN"'; }
+setup_merge_closes() { gh_state '.mergeLeaves = "CLOSED"'; }
+# The queue gets to it, and squashes it as setup_landed does.
+setup_queue_lands()  { gh_state 'del(.mergeLeaves)'; setup_landed; }
+
+# GitHub answers that it merged, with no merge commit.
+setup_merge_commit_absent() { gh_state '.mergeLeaves = "MERGED"'; }
 
 setup_auto_delete() { gh_state '.autoDelete = true'; }
 

@@ -33,7 +33,6 @@ This repository is a template other projects copy. Everything under `docs/develo
 
 **The subject is a conventional commit that names the change**: `fix(cleanup): verify branch content before deleting`, not `fix: cleanup bug`. `CONTRIBUTING.md` has the types.
 
-
 This repository's check command is `bash .github/check.sh`. Run it wherever `finishing-work.md` says to run `CHECK_COMMAND` or `scripts/check.sh`. It runs both parsers, the grep that proves nothing project-specific leaked, and every other invariant this repository states, and its summary names each step.
 
 **A change under `scripts/` or `tests/` also runs the behavioural tests** in both shells. They run the finish scripts against throwaway repositories, and CI runs them on every platform the scripts support. `tests/README.md` has the commands, and how to add a scenario for the behaviour you changed.

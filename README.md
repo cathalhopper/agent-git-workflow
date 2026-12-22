@@ -60,7 +60,7 @@ The procedures behind the scripts are written to be followed exactly, by a perso
 
 It fits a repository where several agents or people work in parallel and land through GitHub pull requests that are squash-merged.
 
-It is more than you need if you work alone, one branch at a time. It does not fit if you rebase shared branches, need merge commits for ordinary work, or rely on a merge queue.
+It is more than you need if you work alone, one branch at a time. It does not fit if you rebase shared branches, or need merge commits for ordinary work. With a merge queue, cleanup becomes a step you run yourself.
 
 ## Why not just…?
 
@@ -107,8 +107,8 @@ These rules are a guard rail, not a boundary. They match text, so `git -C x push
 **Landing**
 
 - **Stacked branches do not work.** `finish.sh` reads the first commit off `main` as the claim, so a branch cut from another branch shows its parent's claim. Once the parent is squash-merged, the child can conflict with its own history. The usual repair is `git rebase --onto`, which the rules ban.
-- **Merge queues and auto-merge are not supported.** `--merge` expects the merge to happen while it waits. With a queue it would stop, saying GitHub reported no merge commit, and leave the branch in place.
-- **You poll for checks.** `--merge` exits 3 while a check is running, and you run it again. If a ruleset requires the check, GitHub can report the pull request as blocked instead, and `--merge` then exits 1.
+- **A merge queue or auto-merge splits the last step in two.** `--merge` hands the pull request over, sees that it is still open, deletes nothing and exits 3. You run `--cleanup` once it lands. This is tested only against a stand-in for `gh`, not a real queue.
+- **You poll for checks.** `--merge` exits 3 while a check is running, and you run it again. It does not wait or watch. A required check that has not started yet can show only as a blocked pull request, which exits 1.
 - **Reviews are enforced by GitHub, not by the script.** Where a ruleset requires a review, `--merge` stops and names the missing one. Without such a rule it merges, even if a reviewer asked for changes. This is tested against a stand-in for `gh`, not against a real GitHub ruleset.
 - **The pull request stages are GitHub only.** Without `gh`, `--pr` pushes and prints what to open, and `--merge` stops.
 - **git 2.38 or newer.** Both scripts stop on an older one.
